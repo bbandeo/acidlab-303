@@ -1,12 +1,26 @@
-// Preview Web Audio estilo 303: saw → lowpass resonante → VCA.
+// Preview Web Audio estilo 303: saw → paso-altos → lowpass resonante → paso-altos → VCA → saturación.
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
 
 import { semitone, type Pattern, type Step } from "./domain";
 
-import { DEFAULT_TONE, type Tone } from "./project";
+import { DEFAULT_TONE, TONE_CONTROLS, type Tone } from "./project";
 
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_S = 0.1;
+/** Techo del barrido del filtro: cutoff más envolvente no pasa de acá. */
+const FILTER_CEILING_HZ = 8000;
+const PRE_HP_HZ = 30;
+/** Q de un biquad paso-altos Butterworth (Web Audio lo expresa en dB): sin pico en el corte. */
+const FLAT_Q_DB = -3;
+/** Deriva analógica: frecuencia de cada LFO; las profundidades (en cents) se suman entre los dos. */
+const DRIFT_HZ = [0.27, 0.19];
+const DRIFT_PITCH_CENTS = 3;
+const DRIFT_FILTER_CENTS = 17; // ≈ ±1 % del corte
+/** Rango de entrada que cubre la curva del VCA, para que los picos de resonancia no recorten en seco. */
+const VCA_RANGE = 4;
+const VCA_BIAS = 0.12;
+/** Nivel con el que la señal entra a la curva (se recupera a la salida): bajo, para que sature suave y el acento se note. */
+const VCA_LEVEL = 0.3;
 
 export function stepDuration(bpm: number, triplet: boolean): number {
   return 60 / bpm / (triplet ? 3 : 4);
@@ -21,9 +35,19 @@ const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 export function noteEnvelope(tone: Tone, accented: boolean) {
   return {
     peak: accented ? 0.55 + 0.35 * (tone.accent / 50) : 0.55,
-    excursion: tone.cutoff * (accented ? 5 : 2.5) * (tone.envelope / 50),
+    // En cents sobre el cutoff (se aplica a filter.detune).
+    excursion: Math.min(
+      (accented ? 4800 : 2400) * (tone.envelope / 50),
+      1200 * Math.log2(FILTER_CEILING_HZ / tone.cutoff),
+    ),
     decay: (accented ? 0.06 : 0.12) * 4 ** ((tone.decay - 50) / 50),
   };
+}
+
+/** Excursión del filtro en cents, partida en lo que barre toda nota y lo que suma el acento. */
+export function filterDepths(tone: Tone) {
+  const base = noteEnvelope(tone, false).excursion;
+  return { base, accent: noteEnvelope(tone, true).excursion - base };
 }
 
 /** 70 % ≈ ganancia unitaria, el nivel que tenía la app antes de la perilla Volume. */
@@ -38,6 +62,20 @@ export function driveCurve(): Float32Array<ArrayBuffer> {
   return waveshaperCurve(saturation);
 }
 
+const softClip = (x: number) => x / Math.sqrt(1 + x * x);
+/** Ganancias alrededor de la curva del VCA; en señal chica se cancelan entre sí. */
+export const vcaLevels = () => ({ input: VCA_LEVEL / VCA_RANGE, output: 1 / VCA_LEVEL });
+/** Saturación asimétrica del VCA, sin continua en reposo. Espera la entrada dividida por VCA_RANGE. */
+export function vcaCurve(): Float32Array<ArrayBuffer> {
+  return waveshaperCurve((x) => softClip(VCA_RANGE * x + VCA_BIAS) - softClip(VCA_BIAS));
+}
+
+const resoRatio = (tone: Tone) => tone.resonance / TONE_CONTROLS.resonance.max;
+/** Corte del paso-altos posterior al filtro: sube con la resonancia y adelgaza los graves. */
+export const postHpHz = (tone: Tone) => 30 + 220 * resoRatio(tone) ** 2;
+/** Ganancia que compensa el volumen que se pierde al subir la resonancia. */
+export const resoComp = (tone: Tone) => 1 + 0.35 * resoRatio(tone);
+
 export function driveLevels(amount: number) {
   const gain = driveGain(amount);
   return { input: gain, output: driveCompensation(gain) };
@@ -47,9 +85,13 @@ export class AcidSynth {
   private ctx: AudioContext | null = null;
   private osc!: OscillatorNode;
   private filter!: BiquadFilterNode;
+  private postHp!: BiquadFilterNode;
+  private compensation!: GainNode;
   private vca!: GainNode;
   private filterEnv!: ConstantSourceNode;
   private filterDepth!: GainNode;
+  private filterAccentEnv!: ConstantSourceNode;
+  private filterAccentDepth!: GainNode;
   private accentEnv!: ConstantSourceNode;
   private accentDepth!: GainNode;
   private master!: GainNode;
@@ -88,9 +130,12 @@ export class AcidSynth {
     };
     set(this.filter.frequency, this.tone.cutoff, previous?.cutoff);
     set(this.filter.Q, this.tone.resonance, previous?.resonance);
-    const depth = (tone: Tone) => noteEnvelope(tone, false).excursion;
+    set(this.postHp.frequency, postHpHz(this.tone), previous && postHpHz(previous));
+    set(this.compensation.gain, resoComp(this.tone), previous && resoComp(previous));
+    const oldDepths = previous && filterDepths(previous);
     const accent = (tone: Tone) => noteEnvelope(tone, true).peak - noteEnvelope(tone, false).peak;
-    set(this.filterDepth.gain, depth(this.tone), previous && depth(previous));
+    set(this.filterDepth.gain, filterDepths(this.tone).base, oldDepths?.base);
+    set(this.filterAccentDepth.gain, filterDepths(this.tone).accent, oldDepths?.accent);
     set(this.accentDepth.gain, accent(this.tone), previous && accent(previous));
     const levels = driveLevels(this.tone.drive);
     const oldLevels = previous && driveLevels(previous.drive);
@@ -108,14 +153,41 @@ export class AcidSynth {
     this.osc.type = "sawtooth";
     this.filter = ctx.createBiquadFilter();
     this.filter.type = "lowpass";
+    const highpass = () => {
+      const node = ctx.createBiquadFilter();
+      node.type = "highpass";
+      node.Q.value = FLAT_Q_DB;
+      return node;
+    };
+    const preHp = highpass();
+    preHp.frequency.value = PRE_HP_HZ;
+    this.postHp = highpass();
     this.vca = ctx.createGain();
     this.vca.gain.value = 0;
 
-    this.filterEnv = ctx.createConstantSource();
-    this.filterEnv.offset.value = 0;
-    this.filterDepth = ctx.createGain();
-    this.filterEnv.connect(this.filterDepth).connect(this.filter.frequency);
-    this.filterEnv.start();
+    // Dos envolventes iguales: la base y el extra del acento, cada una con su profundidad,
+    // así Cutoff y Envelope se pueden mover durante una nota sin pasar el techo.
+    const filterEnvelope = () => {
+      const env = ctx.createConstantSource();
+      env.offset.value = 0;
+      const depth = ctx.createGain();
+      env.connect(depth).connect(this.filter.detune);
+      env.start();
+      return [env, depth] as const;
+    };
+    [this.filterEnv, this.filterDepth] = filterEnvelope();
+    [this.filterAccentEnv, this.filterAccentDepth] = filterEnvelope();
+
+    for (const rate of DRIFT_HZ) {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = rate;
+      for (const [param, cents] of [[this.osc.detune, DRIFT_PITCH_CENTS], [this.filter.detune, DRIFT_FILTER_CENTS]] as const) {
+        const depth = ctx.createGain();
+        depth.gain.value = cents / DRIFT_HZ.length;
+        lfo.connect(depth).connect(param);
+      }
+      lfo.start();
+    }
 
     this.accentEnv = ctx.createConstantSource();
     this.accentEnv.offset.value = 0;
@@ -132,7 +204,17 @@ export class AcidSynth {
     const shaper = ctx.createWaveShaper();
     shaper.curve = driveCurve();
     shaper.oversample = "2x";
-    this.osc.connect(this.filter).connect(this.vca).connect(out);
+    const vcaInput = ctx.createGain();
+    vcaInput.gain.value = vcaLevels().input;
+    const vcaOutput = ctx.createGain();
+    vcaOutput.gain.value = vcaLevels().output;
+    const vcaShaper = ctx.createWaveShaper();
+    vcaShaper.curve = vcaCurve();
+    vcaShaper.oversample = "2x";
+    this.compensation = ctx.createGain();
+    this.osc.connect(preHp).connect(this.filter).connect(this.postHp).connect(this.vca)
+      .connect(vcaInput).connect(vcaShaper).connect(vcaOutput)
+      .connect(this.compensation).connect(out);
     this.master = ctx.createGain();
     this.master.gain.value = volumeGain(this.volume);
     out.connect(this.dry).connect(this.master);
@@ -283,7 +365,6 @@ export class AcidSynth {
     const next = p.steps[(i + 1) % p.length]!;
     const g = this.vca.gain;
     const accent = this.accentEnv.offset;
-    const f = this.filterEnv.offset;
 
     if (step.gate === "off") {
       g.setTargetAtTime(0, t, 0.005);
@@ -304,9 +385,12 @@ export class AcidSynth {
           param.setValueAtTime(0, t);
           param.linearRampToValueAtTime(peak, t + 0.004);
         }
-        f.cancelScheduledValues(t);
-        f.setValueAtTime(step.accent ? 2 : 1, t);
-        f.setTargetAtTime(0, t + 0.005, noteEnvelope(this.tone, step.accent).decay);
+        const { decay } = noteEnvelope(this.tone, step.accent);
+        for (const [param, peak] of [[this.filterEnv.offset, 1], [this.filterAccentEnv.offset, Number(step.accent)]] as const) {
+          param.cancelScheduledValues(t);
+          param.setValueAtTime(peak, t);
+          param.setTargetAtTime(0, t + 0.005, decay);
+        }
       }
       this.slideFromPrev = step.slide && next.gate !== "off";
     }
