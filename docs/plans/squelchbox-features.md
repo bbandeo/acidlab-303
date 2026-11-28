@@ -43,15 +43,15 @@ Archivos: `web/src/domain.ts` (funciones puras), `web/src/app.tsx` (menú).
 
 ## Feature 4: exportar MIDI `.mid` (F11). Esfuerzo S
 Archivo nuevo: `web/src/midi-file.ts`. Integración en el menú de exportación de `app.tsx`, con `deliver()` de `web/src/io.ts`.
-- [ ] **4.1** `encodeSmf(pattern, bpm, opts?) → Uint8Array`:
+- [x] **4.1** `encodeSmf(pattern, bpm, opts?) → Uint8Array`:
   - SMF formato 0, 96 PPQ, 24 ticks por paso, meta de tempo y VLQ escrito a mano;
   - la nota dura 7/8 del paso; un `tie` alarga la nota anterior;
   - con slide, el note-off cae 1 tick después del note-on siguiente;
   - velocidad 110 con acento y 90 sin;
   - con `pattern.triplet`, 32 ticks por paso (tresillos de corchea);
   - si dos eventos caen en el mismo tick, el note-off va primero.
-- [ ] **4.2** Exportar uno o los 4 patrones: banco = A→B→C→D seguidos en una pista.
-- [ ] **4.3** Tests: cabecera `MThd`/`MTrk`, largos, deltas y caso tie/slide, con bytes esperados escritos a mano.
+- [x] **4.2** Exportar uno o los 4 patrones: banco = A→B→C→D seguidos en una pista.
+- [x] **4.3** Tests: cabecera `MThd`/`MTrk`, largos, deltas y caso tie/slide, con bytes esperados escritos a mano.
 
 ## Feature 5: reproducir la cadena A→B→C→D (F07). Esfuerzo S
 Archivos: `web/src/synth.ts`, `web/src/app.tsx`.

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
-import { deliver, download, importFile, jsonFile, seqFiles, type Imported } from "./io";
+import { deliver, download, importFile, jsonFile, midiFile, seqFiles, type Imported } from "./io";
 import { MidiPanel } from "./midi-panel";
 import { createProject, DEFAULT_GENERATOR, DEFAULT_TONE, parseGenerator, parseProjectText, projectText, TONE_CONTROLS, WAVEFORMS, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
@@ -507,6 +507,17 @@ export function App() {
     }
   }
 
+  /** Sin `only` exporta el banco entero. */
+  async function exportMidi(only?: PatternKey) {
+    try {
+      const file = midiFile(bank, bpm, only);
+      const result = await deliver([file], file.name);
+      if (result !== "cancelled") info(result === "shared" ? `${file.name} compartido` : "MIDI ↓");
+    } catch (e) {
+      fail(e);
+    }
+  }
+
   async function downloadZip() {
     try {
       download(await zipFiles(seqFiles(bank), `${bank.name}-patrones.zip`));
@@ -567,7 +578,7 @@ export function App() {
         {screen === "root" && <div class="m-sections"><div class="m-list">
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
           <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
-          <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq"} onClick={() => setScreen("file")} />
+          <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq y .mid"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
           <MenuItem label="MIDI" sub="Enviar patrón al TD-3 · experimental" onClick={() => setScreen("midi")} />
@@ -682,6 +693,10 @@ export function App() {
             disabled={!folder || busy} onClick={() => void exportPatterns(true)} />}
           <ActionRow label="Descargar ZIP" sub="patrones A–D" onClick={() => void downloadZip()} />
           {canShareSeq && <ActionRow label="Compartir .seq" sub="Drive, Telegram…" onClick={() => void sharePatterns()} />}
+          </div></div>
+          <div class="m-file-group"><h2 class="m-group-title">MIDI .mid</h2><div class="m-list">
+          <ActionRow label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · ${bank.name}-${key}.mid`} onClick={() => void exportMidi(key)} />
+          <ActionRow label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · ${bank.name}.mid`} onClick={() => void exportMidi()} />
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">Banco</h2><div class="m-list">
           <ActionRow label="Descargar banco JSON" sub={`${bank.name}.json`} onClick={() => { download(jsonFile(bank)); info("JSON ↓"); }} />

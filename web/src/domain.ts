@@ -262,7 +262,7 @@ export function normalize(p: Pattern): Pattern {
  * buscándolo en círculo (un `tie` inicial prolonga el final). Si antes hay un silencio, el `tie` no suena
  * y pasa a `off`. Modifica los pasos recibidos.
  */
-function resolveTies(steps: Step[]): void {
+export function resolveTies(steps: Step[]): void {
   // El último paso que no es `tie` es el que llega al principio al dar la vuelta.
   let source = [...steps].reverse().find((s) => s.gate !== "tie");
   for (const s of steps) {

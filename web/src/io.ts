@@ -1,7 +1,8 @@
 // Import/export de archivos: Web Share (Android → Drive, Telegram, etc.) con fallback a descarga.
 
 import { decodeSeq, encodeSeq, seqFirmware } from "./codec";
-import { bankToJson, parseBankText, PATTERN_KEYS, type Bank, type Pattern } from "./domain";
+import { bankToJson, parseBankText, PATTERN_KEYS, type Bank, type Pattern, type PatternKey } from "./domain";
+import { encodeSmf } from "./midi-file";
 
 export function seqFiles(bank: Bank): File[] {
   return PATTERN_KEYS.map(
@@ -14,6 +15,12 @@ export function seqFiles(bank: Bank): File[] {
 
 export function jsonFile(bank: Bank): File {
   return new File([bankToJson(bank)], `${bank.name}.json`, { type: "application/json" });
+}
+
+/** Un patrón, o sin `key` el banco entero: A→B→C→D seguidos. */
+export function midiFile(bank: Bank, bpm: number, key?: PatternKey): File {
+  const patterns = key ? bank.patterns[key] : PATTERN_KEYS.map((k) => bank.patterns[k]);
+  return new File([encodeSmf(patterns, bpm)], key ? `${bank.name}-${key}.mid` : `${bank.name}.mid`, { type: "audio/midi" });
 }
 
 export function download(file: File): void {
