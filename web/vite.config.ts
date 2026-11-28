@@ -18,7 +18,9 @@ export default defineConfig({
     ],
   },
   plugins: [
-    preact(),
+    // dsp/ y worklet/ corren dentro del AudioWorklet: el refresco en caliente de Preact toma sus clases por
+    // componentes y les agrega código que usa `self`, que ahí no existe.
+    preact({ exclude: [/node_modules/, /\/src\/(dsp|worklet)\//] }),
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],

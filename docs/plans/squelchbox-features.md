@@ -82,24 +82,24 @@ Archivos: `web/src/midi.ts`, `web/src/midi-panel.tsx`.
 
 ## Feature 9: voz con AudioWorklet y escalera de diodos (F12, parte 2). Esfuerzo M–L (después de 1–7)
 Archivos nuevos: `web/src/dsp/ladder.ts`, `dsp/envelopes.ts`, `dsp/voice.ts` (TS puro), `web/src/worklet/voice-processor.ts`.
-- [ ] **9.1** Escalera TPT de 4 polos:
+- [x] **9.1** Escalera TPT de 4 polos:
   - el primer polo a 2·fc;
   - paso-altos de 30 Hz en la realimentación;
   - saturación `x − x³/6` por etapa, con sesgos;
   - K máximo 4,0;
   - la resonancia baja entre 3 y 10 kHz;
   - sobremuestreo ×2 con halfband.
-- [ ] **9.2** Envolventes:
+- [x] **9.2** Envolventes:
   - volumen fijo: 1 ms de ataque, sostiene, 16 ms de caída;
   - filtro: potencia de duración `decay·0,75`;
   - acento acumulativo: capacitor con τ 80 ms y paso-bajos de τ 4 ms; solo afecta volumen y corte.
-- [ ] **9.3** El secuenciador manda eventos con tiempo (`{t, note, accent, slide, gateOff}`) por `port.postMessage`. El worklet los ejecuta con precisión de muestra. Los nodos nativos quedan como respaldo si no hay `audioWorklet`.
-- [ ] **9.4** Tests de propiedades en vitest sobre las clases puras:
+- [x] **9.3** El secuenciador manda eventos con tiempo (`{t, note, accent, slide, gateOff}`) por `port.postMessage`. El worklet los ejecuta con precisión de muestra. Los nodos nativos quedan como respaldo si no hay `audioWorklet`.
+- [x] **9.4** Tests de propiedades en vitest sobre las clases puras:
   - nada de NaN ni explosiones en los extremos;
   - con resonancia 1 el pico es al menos 1,5 veces el de resonancia 0;
   - el filtro se apaga solo;
   - los acentos seguidos se apilan.
-- [ ] **9.5** Configurar Vite para el módulo del worklet (`new URL(..., import.meta.url)`) y comprobar que funciona sin conexión con el PWA.
+- [x] **9.5** Configurar Vite para el módulo del worklet (`new URL(..., import.meta.url)`) y comprobar que funciona sin conexión con el PWA.
 
 ## Feature 10: efectos (opcional). Esfuerzo M
 - [ ] **10.1** Delay sincronizado al tempo (DelayNode + highpass/lowpass de 3 kHz en la realimentación), con mezcla.

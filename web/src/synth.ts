@@ -1,15 +1,18 @@
-// Preview Web Audio estilo 303: saw o cuadrada → paso-altos → lowpass resonante → paso-altos → VCA → saturación.
+// Preview Web Audio estilo 303: voz → saturación del VCA → Drive → volumen.
+// La voz corre en un AudioWorklet (escalera de diodos, ver dsp/voice.ts); sin worklet la reemplazan nodos nativos:
+// saw o cuadrada → paso-altos → lowpass resonante → paso-altos → VCA.
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
 // El render a archivo usa el mismo grafo y el mismo agendado sobre un OfflineAudioContext.
 
 import { semitone, type Pattern, type Step } from "./domain";
+import { AMP_RELEASE_S } from "./dsp/envelopes";
+import { FILTER_CEILING_HZ, VCA_BASE, VOICE_PROCESSOR, type VoiceMessage, type VoiceParams } from "./dsp/voice";
+import voiceUrl from "./worklet/voice-processor.ts?worker&url";
 
 import { DEFAULT_TONE, GROOVE_CONTROLS, TONE_CONTROLS, type Tone } from "./project";
 
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_S = 0.1;
-/** Techo del barrido del filtro: cutoff más envolvente no pasa de acá. */
-const FILTER_CEILING_HZ = 8000;
 const PRE_HP_HZ = 30;
 /** Q de un biquad paso-altos Butterworth (Web Audio lo expresa en dB): sin pico en el corte. */
 const FLAT_Q_DB = -3;
@@ -33,6 +36,10 @@ const releaseBefore = (gap: number) => Math.min(RELEASE_S, gap / 4);
 const GATE_GAP_S = 0.008;
 /** Frecuencia de muestreo del render a archivo. */
 const RENDER_RATE = 44100;
+/** Duración de la envolvente del filtro en el worklet con Decay al medio; con acento, la mitad. */
+const VOICE_DECAY_S = 0.48;
+/** Cents que el circuito de acento suma al corte con Accent al máximo, aun con Envelope en 0. */
+const VOICE_ACCENT_CENTS = 1200;
 /** Cola del render después del último paso: entran el release del gate y el bombo, que dura 0,34 s. */
 export const RENDER_TAIL_S = 0.5;
 
@@ -56,7 +63,7 @@ const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
 export function noteEnvelope(tone: Tone, accented: boolean) {
   return {
-    peak: accented ? 0.55 + 0.35 * (tone.accent / 50) : 0.55,
+    peak: accented ? VCA_BASE + 0.35 * (tone.accent / 50) : VCA_BASE,
     // En cents sobre el cutoff (se aplica a filter.detune).
     excursion: Math.min(
       (accented ? 4800 : 2400) * (tone.envelope / 50),
@@ -101,6 +108,37 @@ export const resoComp = (tone: Tone) => 1 + 0.35 * resoRatio(tone);
 /** Constante de tiempo del glide: a las 4,6 constantes (la perilla Slide) ya recorrió el 99 %. */
 export const slideTimeConstant = (tone: Tone) => tone.slide / 1000 / 4.6;
 
+/** El timbre en las unidades de la voz del worklet. La resonancia ya trae ahí su compensación y sus graves. */
+export function voiceParams(tone: Tone): VoiceParams {
+  const { base, accent } = filterDepths(tone);
+  const decay = VOICE_DECAY_S * 4 ** ((tone.decay - 50) / 50);
+  return {
+    square: tone.waveform === "square", tuning: tone.tuning, cutoff: tone.cutoff, resonance: resoRatio(tone),
+    envCents: base,
+    accentCents: accent + VOICE_ACCENT_CENTS * (tone.accent / TONE_CONTROLS.accent.max),
+    accentGain: noteEnvelope(tone, true).peak - VCA_BASE,
+    decay, accentDecay: decay / 2, slideTau: slideTimeConstant(tone),
+  };
+}
+
+/** Carga la voz en `ctx`; false si no se puede (contexto inseguro, navegador viejo o falla el módulo). */
+async function loadWorklet(ctx: BaseAudioContext): Promise<boolean> {
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === "undefined") return false;
+  try {
+    await ctx.audioWorklet.addModule(voiceUrl);
+    return true;
+  } catch (e) {
+    console.warn("No se pudo cargar la voz en AudioWorklet; suenan los nodos nativos.", e);
+    return false;
+  }
+}
+
+function voiceNode(ctx: BaseAudioContext, messages: VoiceMessage[] = []): AudioWorkletNode {
+  return new AudioWorkletNode(ctx, VOICE_PROCESSOR, {
+    numberOfInputs: 0, outputChannelCount: [1], processorOptions: { messages },
+  });
+}
+
 /** Lugar en la reproducción: patrón (0–3 = A–D) y paso. */
 export interface Position {
   pi: number;
@@ -123,6 +161,12 @@ export function driveLevels(amount: number) {
 
 export class AcidSynth {
   private ctx: AudioContext | null = null;
+  /** Se cumple cuando el grafo está armado: antes hay que esperar la carga del worklet. */
+  private ready?: Promise<void>;
+  /** Canal hacia la voz del worklet; sin él suenan los nodos nativos. */
+  private send: ((message: VoiceMessage) => void) | null = null;
+  /** Entrada de lo que sigue a la voz: la saturación del VCA. */
+  private voiceInput!: GainNode;
   private osc!: OscillatorNode;
   private filter!: BiquadFilterNode;
   private postHp!: BiquadFilterNode;
@@ -195,8 +239,8 @@ export class AcidSynth {
     if (close && close.at > from) {
       // El cierre todavía no empezó: se mueve junto con el paso.
       const earliest = Math.max(from, this.lastTime + MIN_OPEN_S);
-      next = Math.max(next, earliest + GATE_GAP_S);
-      const at = Math.min(Math.max(scaled(close.at), earliest), next - GATE_GAP_S);
+      next = Math.max(next, earliest + this.gateGap);
+      const at = Math.min(Math.max(scaled(close.at), earliest), next - this.gateGap);
       this.closeGate(at, releaseBefore(next - at), close.at);
     } else if (close) {
       // Ya está cerrando: el paso siguiente espera a que termine el release.
@@ -205,11 +249,19 @@ export class AcidSynth {
     this.nextTime = next;
   }
 
+  /** Margen entre el cierre del gate y el paso que sigue: en el worklet entra la caída entera. */
+  private get gateGap(): number {
+    return this.send ? AMP_RELEASE_S : GATE_GAP_S;
+  }
+
   /** Agenda el cierre del gate; con `replaced`, antes borra el que estaba agendado desde ese instante. */
   private closeGate(at: number, release: number, replaced?: number): void {
-    for (const param of [this.vca.gain, this.accentEnv.offset]) {
-      if (replaced !== undefined) param.cancelScheduledValues(replaced);
-      param.setTargetAtTime(0, at, release);
+    if (this.send) this.send({ type: "close", at, ...(replaced === undefined ? {} : { replaced }) });
+    else {
+      for (const param of [this.vca.gain, this.accentEnv.offset]) {
+        if (replaced !== undefined) param.cancelScheduledValues(replaced);
+        param.setTargetAtTime(0, at, release);
+      }
     }
     this.gateClose = { at, release };
   }
@@ -223,7 +275,8 @@ export class AcidSynth {
   setTone(tone: Tone): void {
     const old = this.tone;
     this.tone = tone;
-    if (this.ctx && tone !== old) this.applyTone(old);
+    // Con el grafo todavía sin armar, el timbre entra al armarlo.
+    if (this.ctx && this.master && tone !== old) this.applyTone(old);
   }
 
   private applyTone(previous?: Tone): void {
@@ -231,6 +284,17 @@ export class AcidSynth {
       if (!previous) param.value = value;
       else if (value !== oldValue) param.setTargetAtTime(value, this.ctx!.currentTime, 0.015);
     };
+    const levels = driveLevels(this.tone.drive);
+    const oldLevels = previous && driveLevels(previous.drive);
+    const mix = (tone: Tone) => tone.driveEnabled && tone.drive > 0 ? 1 : 0;
+    set(this.driveInput.gain, levels.input, oldLevels?.input);
+    set(this.driveLevel.gain, levels.output, oldLevels?.output);
+    set(this.dry.gain, 1 - mix(this.tone), previous && 1 - mix(previous));
+    set(this.wet.gain, mix(this.tone), previous && mix(previous));
+    if (this.send) {
+      this.send({ type: "params", params: voiceParams(this.tone) });
+      return;
+    }
     this.osc.type = this.tone.waveform === "square" ? "square" : "sawtooth";
     set(this.filter.frequency, this.tone.cutoff, previous?.cutoff);
     set(this.filter.Q, this.tone.resonance, previous?.resonance);
@@ -241,25 +305,66 @@ export class AcidSynth {
     set(this.filterDepth.gain, filterDepths(this.tone).base, oldDepths?.base);
     set(this.filterAccentDepth.gain, filterDepths(this.tone).accent, oldDepths?.accent);
     set(this.accentDepth.gain, accent(this.tone), previous && accent(previous));
-    const levels = driveLevels(this.tone.drive);
-    const oldLevels = previous && driveLevels(previous.drive);
-    const mix = (tone: Tone) => tone.driveEnabled && tone.drive > 0 ? 1 : 0;
-    set(this.driveInput.gain, levels.input, oldLevels?.input);
-    set(this.driveLevel.gain, levels.output, oldLevels?.output);
-    set(this.dry.gain, 1 - mix(this.tone), previous && 1 - mix(previous));
-    set(this.wet.gain, mix(this.tone), previous && mix(previous));
   }
 
   private ensure(): AudioContext {
     if (this.ctx) return this.ctx;
     const ctx = new AudioContext();
-    this.buildGraph(ctx);
     this.ctx = ctx;
+    this.ready = loadWorklet(ctx).then((loaded) => this.connectLive(ctx, loaded));
     return ctx;
   }
 
-  /** Arma la voz sobre `ctx`, en vivo u offline, con el timbre y el volumen vigentes. */
+  private connectLive(ctx: AudioContext, worklet: boolean): void {
+    let node: AudioWorkletNode | undefined;
+    if (worklet) {
+      try {
+        node = voiceNode(ctx);
+        const { port } = node;
+        this.send = (message) => port.postMessage(message);
+      } catch (e) {
+        console.warn("No se pudo crear la voz en AudioWorklet; suenan los nodos nativos.", e);
+      }
+    }
+    this.buildGraph(ctx);
+    node?.connect(this.voiceInput);
+  }
+
+  /**
+   * Arma sobre `ctx`, en vivo u offline, lo que sigue a la voz, con el timbre y el volumen vigentes.
+   * Sin `send` arma también la voz nativa; con él, la del worklet se conecta aparte a `voiceInput`.
+   */
   private buildGraph(ctx: BaseAudioContext): void {
+    const out = ctx.createGain();
+    out.gain.value = 0.35;
+    this.dry = ctx.createGain();
+    this.wet = ctx.createGain();
+    this.driveInput = ctx.createGain();
+    this.driveLevel = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = driveCurve();
+    shaper.oversample = "2x";
+    this.voiceInput = ctx.createGain();
+    this.voiceInput.gain.value = vcaLevels().input;
+    const vcaOutput = ctx.createGain();
+    vcaOutput.gain.value = vcaLevels().output;
+    const vcaShaper = ctx.createWaveShaper();
+    vcaShaper.curve = vcaCurve();
+    vcaShaper.oversample = "2x";
+    this.voiceInput.connect(vcaShaper).connect(vcaOutput);
+    if (this.send) vcaOutput.connect(out);
+    else this.buildNativeVoice(ctx, vcaOutput, out);
+    this.master = ctx.createGain();
+    this.master.gain.value = volumeGain(this.volume);
+    out.connect(this.dry).connect(this.master);
+    out.connect(this.driveInput).connect(shaper).connect(this.driveLevel).connect(this.wet).connect(this.master);
+    this.master.connect(ctx.destination);
+    this.applyTone();
+    if (!this.send) this.osc.start();
+  }
+
+  /** La voz de respaldo, con nodos nativos: entra a `voiceInput` y sale de la saturación hacia `out`. */
+  private buildNativeVoice(ctx: BaseAudioContext, saturated: AudioNode, out: AudioNode): void {
     this.osc = ctx.createOscillator();
     this.filter = ctx.createBiquadFilter();
     this.filter.type = "lowpass";
@@ -305,37 +410,13 @@ export class AcidSynth {
     this.accentEnv.connect(this.accentDepth).connect(this.vca.gain);
     this.accentEnv.start();
 
-    const out = ctx.createGain();
-    out.gain.value = 0.35;
-    this.dry = ctx.createGain();
-    this.wet = ctx.createGain();
-    this.driveInput = ctx.createGain();
-    this.driveLevel = ctx.createGain();
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = driveCurve();
-    shaper.oversample = "2x";
-    const vcaInput = ctx.createGain();
-    vcaInput.gain.value = vcaLevels().input;
-    const vcaOutput = ctx.createGain();
-    vcaOutput.gain.value = vcaLevels().output;
-    const vcaShaper = ctx.createWaveShaper();
-    vcaShaper.curve = vcaCurve();
-    vcaShaper.oversample = "2x";
     this.compensation = ctx.createGain();
-    this.osc.connect(preHp).connect(this.filter).connect(this.postHp).connect(this.vca)
-      .connect(vcaInput).connect(vcaShaper).connect(vcaOutput)
-      .connect(this.compensation).connect(out);
-    this.master = ctx.createGain();
-    this.master.gain.value = volumeGain(this.volume);
-    out.connect(this.dry).connect(this.master);
-    out.connect(this.driveInput).connect(shaper).connect(this.driveLevel).connect(this.wet).connect(this.master);
-    this.master.connect(ctx.destination);
-    this.applyTone();
-    this.osc.start();
+    this.osc.connect(preHp).connect(this.filter).connect(this.postHp).connect(this.vca).connect(this.voiceInput);
+    saturated.connect(this.compensation).connect(out);
   }
 
   get scope(): AnalyserNode | undefined {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.master) return;
     if (!this.analyser) {
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 2048;
@@ -386,7 +467,7 @@ export class AcidSynth {
   /** Volumen de escucha 0–100 (preferencia local, no forma parte del proyecto). */
   setVolume(volume: number): void {
     this.volume = volume;
-    if (this.ctx) this.master.gain.setTargetAtTime(volumeGain(volume), this.ctx.currentTime, 0.015);
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(volumeGain(volume), this.ctx.currentTime, 0.015);
   }
 
   /** Hace sonar un paso suelto mientras se edita, solo con el secuenciador detenido. */
@@ -395,9 +476,15 @@ export class AcidSynth {
     const ctx = this.ensure();
     void ctx.resume();
     const note = { ...step, gate: "on" as const, slide: false };
-    this.slideFromPrev = false;
-    this.schedule(note, { ...note, gate: "off" }, ctx.currentTime + 0.01, 0.16);
-    this.slideFromPrev = false;
+    const play = () => {
+      if (this.playing) return;
+      this.slideFromPrev = false;
+      this.schedule(note, { ...note, gate: "off" }, ctx.currentTime + 0.01, 0.16);
+      this.slideFromPrev = false;
+    };
+    // El primer toque llega antes de que esté armado el grafo.
+    if (this.master) play();
+    else void this.ready?.then(play);
   }
 
   get playing(): boolean {
@@ -409,7 +496,10 @@ export class AcidSynth {
     this.stop();
     const token = this.startToken;
     const ctx = this.ensure();
-    await ctx.resume();
+    // `resume` se pide ya, dentro del gesto; la carga de la voz puede tardar más.
+    const resumed = ctx.resume();
+    await this.ready;
+    await resumed;
     if (this.startToken !== token) return;
     this.position = { pi: this.chain ? 0 : this.selected, i: 0 };
     this.cued = null;
@@ -430,7 +520,9 @@ export class AcidSynth {
     this.stepTimers.clear();
     for (const drum of this.drumSources) drum.stop();
     this.drumSources.clear();
-    if (this.ctx) {
+    // El worklet descarta las notas que ya tenía agendadas.
+    if (this.send) this.send({ type: "stop" });
+    else if (this.ctx && this.vca) {
       const t = this.ctx.currentTime;
       for (const gain of [this.vca.gain, this.accentEnv.offset]) {
         gain.cancelScheduledValues(t);
@@ -507,61 +599,82 @@ export class AcidSynth {
    * Genera el audio de `loops` vueltas de `patterns`, en fila, con el Swing, el Gate, el volumen y el
    * ritmo de la escucha. Usa un sinte aparte: no toca la reproducción en curso.
    */
-  renderOffline(patterns: readonly Pattern[], bpm: number, tone: Tone, loops: number): Promise<AudioBuffer> {
+  async renderOffline(patterns: readonly Pattern[], bpm: number, tone: Tone, loops: number): Promise<AudioBuffer> {
+    // Los ajustes de escucha se copian antes de esperar nada.
     const take = new AcidSynth();
-    Object.assign(take, { patterns, chain: true, swing: this.swing, gate: this.gate, rhythm: this.rhythm });
+    Object.assign(take, { patterns, chain: true, swing: this.swing, gate: this.gate, rhythm: { ...this.rhythm } });
     take.bpm = bpm;
     take.setTone(tone);
     take.setVolume(this.volume);
     const frames = Math.ceil((loopsDuration(patterns, bpm, loops) + RENDER_TAIL_S) * RENDER_RATE);
     const ctx = new OfflineAudioContext(1, frames, RENDER_RATE);
+    // Offline no hay cómo asegurar que un `postMessage` llegue antes de la primera muestra:
+    // los mensajes se juntan y van con el nodo al crearlo.
+    const messages: VoiceMessage[] = [];
+    const worklet = await loadWorklet(ctx);
+    if (worklet) take.send = (message) => messages.push(message);
     take.buildGraph(ctx);
     const steps = loops * patterns.reduce((total, p) => total + p.length, 0);
     let at = 0;
     for (let n = 0; n < steps; n++) at += take.playNext(ctx, at).dur;
     // Un tie o un slide hacia la vuelta que ya no viene dejaría la nota abierta durante la cola.
     if (!take.gateClose) take.closeGate(at, RELEASE_S);
+    if (worklet) voiceNode(ctx, messages).connect(take.voiceInput);
     return ctx.startRendering();
   }
 
   private schedule(step: Step, next: Step, t: number, dur: number): void {
-    const g = this.vca.gain;
-    const accent = this.accentEnv.offset;
     this.gateClose = null;
 
     if (step.gate === "off") {
-      g.setTargetAtTime(0, t, 0.005);
-      accent.setTargetAtTime(0, t, 0.005);
       this.slideFromPrev = false;
+      if (this.send) this.send({ type: "event", event: { t, note: null, accent: false, slide: false, gateOff: t } });
+      else {
+        this.vca.gain.setTargetAtTime(0, t, 0.005);
+        this.accentEnv.offset.setTargetAtTime(0, t, 0.005);
+      }
       return;
     }
-    if (step.gate === "on") {
-      const freq = hz(midiOf(step) + this.tone.tuning);
-      if (this.slideFromPrev) {
-        // Slide 303: sin reataque, glide hacia la nota nueva.
-        this.osc.frequency.setTargetAtTime(freq, t, slideTimeConstant(this.tone));
-        if (!this.tone.legacySlideAccent) accent.setTargetAtTime(Number(step.accent), t, 0.008);
-      } else {
-        this.osc.frequency.setValueAtTime(freq, t);
-        for (const [param, peak] of [[g, 0.55], [accent, Number(step.accent)]] as const) {
-          param.cancelScheduledValues(t);
-          param.setValueAtTime(0, t);
-          param.linearRampToValueAtTime(peak, t + ATTACK_S);
-        }
-        const { decay } = noteEnvelope(this.tone, step.accent);
-        for (const [param, peak] of [[this.filterEnv.offset, 1], [this.filterAccentEnv.offset, Number(step.accent)]] as const) {
-          param.cancelScheduledValues(t);
-          param.setValueAtTime(peak, t);
-          param.setTargetAtTime(0, t + 0.005, decay);
-        }
-      }
-      this.slideFromPrev = step.slide && next.gate !== "off";
-    }
+    const slid = this.slideFromPrev;
+    if (step.gate === "on") this.slideFromPrev = step.slide && next.gate !== "off";
     // Tie y slide sostienen el gate; si no, se cierra según la duración elegida.
     const held = next.gate === "tie" || (this.slideFromPrev && next.gate === "on");
-    if (!held) {
-      const open = Math.min(Math.max(dur * this.gate, MIN_OPEN_S), dur - GATE_GAP_S);
-      this.closeGate(t + open, releaseBefore(dur - open));
+    const open = Math.min(Math.max(dur * this.gate, MIN_OPEN_S), dur - this.gateGap);
+    const release = releaseBefore(dur - open);
+    if (this.send) {
+      const note = step.gate === "on" ? midiOf(step) : null;
+      // Con la compatibilidad vieja de Accent, la nota a la que se llega deslizando no cambia el acento.
+      const accent = note !== null && step.accent && !(slid && this.tone.legacySlideAccent);
+      this.send({ type: "event", event: { t, note, accent, slide: slid, gateOff: held ? null : t + open } });
+      if (!held) this.gateClose = { at: t + open, release };
+      return;
+    }
+    if (step.gate === "on") this.playNative(step, slid, t);
+    if (!held) this.closeGate(t + open, release);
+  }
+
+  /** La nota en los nodos nativos; con `slid`, llega deslizando desde la anterior. */
+  private playNative(step: Step, slid: boolean, t: number): void {
+    const g = this.vca.gain;
+    const accent = this.accentEnv.offset;
+    const freq = hz(midiOf(step) + this.tone.tuning);
+    if (slid) {
+      // Slide 303: sin reataque, glide hacia la nota nueva.
+      this.osc.frequency.setTargetAtTime(freq, t, slideTimeConstant(this.tone));
+      if (!this.tone.legacySlideAccent) accent.setTargetAtTime(Number(step.accent), t, 0.008);
+      return;
+    }
+    this.osc.frequency.setValueAtTime(freq, t);
+    for (const [param, peak] of [[g, VCA_BASE], [accent, Number(step.accent)]] as const) {
+      param.cancelScheduledValues(t);
+      param.setValueAtTime(0, t);
+      param.linearRampToValueAtTime(peak, t + ATTACK_S);
+    }
+    const { decay } = noteEnvelope(this.tone, step.accent);
+    for (const [param, peak] of [[this.filterEnv.offset, 1], [this.filterAccentEnv.offset, Number(step.accent)]] as const) {
+      param.cancelScheduledValues(t);
+      param.setValueAtTime(peak, t);
+      param.setTargetAtTime(0, t + 0.005, decay);
     }
   }
 }
