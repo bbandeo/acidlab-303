@@ -55,9 +55,9 @@ Archivo nuevo: `web/src/midi-file.ts`. Integración en el menú de exportación 
 
 ## Feature 5: reproducir la cadena A→B→C→D (F07). Esfuerzo S
 Archivos: `web/src/synth.ts`, `web/src/app.tsx`.
-- [ ] **5.1** `AcidSynth.chain: Pattern[] | null`. En `tick()`, cuando `index` vuelve a 0, se pasa al siguiente patrón. Así el cambio cae al final del loop, también para cambios manuales de patrón durante la reproducción, que quedan en cola.
-- [ ] **5.2** `onStep` también informa qué patrón suena, para resaltar A/B/C/D en la interfaz.
-- [ ] **5.3** Lógica de avance como función pura (`nextPosition(chain, pi, i)`) con tests.
+- [x] **5.1** `AcidSynth.chain: Pattern[] | null`. En `tick()`, cuando `index` vuelve a 0, se pasa al siguiente patrón. Así el cambio cae al final del loop, también para cambios manuales de patrón durante la reproducción, que quedan en cola.
+- [x] **5.2** `onStep` también informa qué patrón suena, para resaltar A/B/C/D en la interfaz.
+- [x] **5.3** Lógica de avance como función pura (`nextPosition(chain, pi, i)`) con tests.
 
 ## Feature 6: swing, duración del gate y tap tempo. Esfuerzo S
 Archivos: `web/src/synth.ts`, `web/src/project.ts`, `web/src/app.tsx`.

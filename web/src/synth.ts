@@ -79,6 +79,21 @@ export const resoComp = (tone: Tone) => 1 + 0.35 * resoRatio(tone);
 /** Constante de tiempo del glide: a las 4,6 constantes (la perilla Slide) ya recorrió el 99 %. */
 export const slideTimeConstant = (tone: Tone) => tone.slide / 1000 / 4.6;
 
+/** Lugar en la reproducción: patrón (0–3 = A–D) y paso. */
+export interface Position {
+  pi: number;
+  i: number;
+}
+
+/**
+ * Paso que sigue a `i` en el patrón `pi`. Al terminar el loop entra `cue` (el patrón en cola)
+ * y, si no hay ninguno, el siguiente de la cadena.
+ */
+export function nextPosition(chain: readonly Pattern[], pi: number, i: number, cue: number | null = null): Position {
+  if (i + 1 < chain[pi]!.length) return { pi, i: i + 1 };
+  return { pi: cue ?? (pi + 1) % chain.length, i: 0 };
+}
+
 export function driveLevels(amount: number) {
   const gain = driveGain(amount);
   return { input: gain, output: driveCompensation(gain) };
@@ -109,15 +124,31 @@ export class AcidSynth {
   private timer: ReturnType<typeof setInterval> | null = null;
   private stepTimers = new Set<ReturnType<typeof setTimeout>>();
   private nextTime = 0;
-  private index = 0;
+  /** Próximo paso a agendar. */
+  private position: Position = { pi: 0, i: 0 };
+  private cued: number | null = null;
+  /** Patrón que está sonando: va atrás de `position` por lo que se agenda por adelantado. */
+  private sounding: number | null = null;
   private slideFromPrev = false;
   private tone: Tone = DEFAULT_TONE;
   private startToken = 0;
 
-  pattern: Pattern | null = null;
+  /** Patrones A–D vigentes: lo que se edita se escucha en la próxima nota que se agenda. */
+  patterns: Pattern[] = [];
+  /** Patrón elegido. Sin cadena, durante la reproducción entra cuando termina el loop en curso. */
+  selected = 0;
+  /** Reproducir la cadena A→B→C→D. */
+  chain = false;
   bpm = 128;
   rhythm = { kick: false, hats: false };
-  onStep: (i: number) => void = () => {};
+  /** Paso y patrón que están sonando; (-1, -1) al detenerse. */
+  onStep: (i: number, pi: number) => void = () => {};
+
+  /** Con la cadena activa, deja un patrón en cola: entra al terminar el loop y la cadena sigue desde ahí. */
+  cue(pi: number | null): void {
+    // Elegir el que está sonando, o el que ya tiene agendada la entrada, anula la cola sin repetirlo.
+    this.cued = pi === this.sounding || pi === this.position.pi ? null : pi;
+  }
 
   setTone(tone: Tone): void {
     const old = this.tone;
@@ -291,7 +322,7 @@ export class AcidSynth {
     void ctx.resume();
     const note = { ...step, gate: "on" as const, slide: false };
     this.slideFromPrev = false;
-    this.schedule({ steps: [note, { ...note, gate: "off" }], length: 2, triplet: false }, 0, ctx.currentTime + 0.01, 0.16);
+    this.schedule(note, { ...note, gate: "off" }, ctx.currentTime + 0.01, 0.16);
     this.slideFromPrev = false;
   }
 
@@ -306,7 +337,9 @@ export class AcidSynth {
     const ctx = this.ensure();
     await ctx.resume();
     if (this.startToken !== token) return;
-    this.index = 0;
+    this.position = { pi: this.chain ? 0 : this.selected, i: 0 };
+    this.cued = null;
+    this.sounding = this.position.pi;
     this.slideFromPrev = false;
     this.nextTime = ctx.currentTime + 0.05;
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
@@ -317,6 +350,8 @@ export class AcidSynth {
     this.startToken++;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    this.cued = null;
+    this.sounding = null;
     for (const timer of this.stepTimers) clearTimeout(timer);
     this.stepTimers.clear();
     for (const drum of this.drumSources) drum.stop();
@@ -328,25 +363,45 @@ export class AcidSynth {
         gain.setTargetAtTime(0, t, 0.01);
       }
     }
-    this.onStep(-1);
+    this.onStep(-1, -1);
+  }
+
+  /** Devuelve el paso que toca agendar, con su duración, y deja la posición en el que le sigue. */
+  private advance() {
+    const cue = () => this.chain ? this.cued : this.selected;
+    let { pi, i } = this.position;
+    const { length } = this.patterns[pi]!;
+    if (i >= length) {
+      // LEN se acortó sonando y el loop ya terminó: si toca cambiar de patrón, entra ahora.
+      const after = nextPosition(this.patterns, pi, length - 1, cue());
+      if (after.pi === pi) i %= length; // Sigue el mismo: se conserva la fase.
+      else {
+        ({ pi, i } = after);
+        this.cued = null;
+      }
+    }
+    const pattern = this.patterns[pi]!;
+    const next = nextPosition(this.patterns, pi, i, cue());
+    if (next.i === 0) this.cued = null;
+    this.position = next;
+    return { pi, i, step: pattern.steps[i]!, dur: stepDuration(this.bpm, pattern.triplet) };
   }
 
   private tick(): void {
     const ctx = this.ctx;
-    const p = this.pattern;
-    if (!ctx || !p) return;
-    const dur = stepDuration(this.bpm, p.triplet);
-    if (this.nextTime < ctx.currentTime - dur) {
+    if (!ctx || !this.patterns.length) return;
+    const late = () => stepDuration(this.bpm, this.patterns[this.position.pi]!.triplet);
+    if (this.nextTime < ctx.currentTime - late()) {
       // Al volver de una pestaña suspendida, saltar ataques vencidos sin dispararlos de golpe.
-      const missed = Math.ceil((ctx.currentTime - this.nextTime) / dur);
-      this.nextTime += missed * dur;
-      this.index = (this.index + missed) % p.length;
+      // Se recorren uno por uno: cada patrón de la cadena puede tener otro largo y otra duración de paso.
+      while (this.nextTime < ctx.currentTime) this.nextTime += this.advance().dur;
       this.slideFromPrev = false;
     }
     while (this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
-      const i = this.index % p.length;
+      const { pi, i, step, dur } = this.advance();
       const at = Math.max(this.nextTime, ctx.currentTime);
-      this.schedule(p, i, at, dur);
+      // El paso que sigue puede ser el primero de otro patrón: slide y tie cruzan el cambio.
+      this.schedule(step, this.patterns[this.position.pi]!.steps[this.position.i]!, at, dur);
       if (this.rhythm.kick && i % 4 === 0) this.scheduleDrum(ctx, "kick", at);
       if (this.rhythm.hats && i % 4 === 2) this.scheduleDrum(ctx, "hats", at);
       const indicate = () => {
@@ -354,18 +409,18 @@ export class AcidSynth {
         if (ctx.currentTime < at) {
           timer = setTimeout(indicate, Math.max(4, (at - ctx.currentTime) * 1000));
           this.stepTimers.add(timer);
-        } else this.onStep(i);
+        } else {
+          this.sounding = pi;
+          this.onStep(i, pi);
+        }
       };
       let timer = setTimeout(indicate, (at - ctx.currentTime) * 1000);
       this.stepTimers.add(timer);
       this.nextTime += dur;
-      this.index = (i + 1) % p.length;
     }
   }
 
-  private schedule(p: Pattern, i: number, t: number, dur: number): void {
-    const step = p.steps[i]!;
-    const next = p.steps[(i + 1) % p.length]!;
+  private schedule(step: Step, next: Step, t: number, dur: number): void {
     const g = this.vca.gain;
     const accent = this.accentEnv.offset;
 

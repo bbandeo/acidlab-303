@@ -124,6 +124,14 @@ h1 { margin: 0; font: inherit; }
 .pat .btn { font-weight: 700; font-size: 14px; }
 .mod .btn { position: relative; font-size: 10px; letter-spacing: .1em; }
 .corner { display: none; }
+/* Acabados clásicos: en pantallas angostas las teclas ceden ancho en vez de montarse entre sí. */
+[data-layout="classic"] :is(.pat .btn, .mod .btn, .len-box) { max-width: 100%; }
+@media (max-width: 400px) {
+  [data-layout="classic"] :is(.pats, .mods) { gap: 4px; }
+}
+/* Raya bajo la letra del patrón que está sonando (puede no ser el que se edita). */
+.pat .btn { position: relative; }
+.pat.sounding .btn::after { content: ""; position: absolute; left: 28%; right: 28%; bottom: 4px; height: 2px; border-radius: 1px; background: currentColor; }
 .len-label { font-size: 9px; font-weight: 600; letter-spacing: .16em; white-space: nowrap; }
 .len-in { display: none; }
 .len-box { display: flex; align-items: center; justify-content: center; cursor: ns-resize; touch-action: none; }

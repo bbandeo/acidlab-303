@@ -109,7 +109,10 @@ export function App() {
   const { bank, generator: opts, bpm } = current;
   const [key, setKey] = useState<PatternKey>("A");
   const [sel, setSel] = useState<number | null>(null);
-  const [playStep, setPlayStep] = useState(-1);
+  /** Paso y patrón que están sonando (-1 con el secuenciador detenido). */
+  const [playAt, setPlayAt] = useState({ step: -1, pattern: -1 });
+  // Preferencia de escucha, como el ritmo: no forma parte del proyecto.
+  const [chain, setChain] = useState(false);
   const [playing, setPlaying] = useState(false);
   // Valores en vivo mientras dura un gesto; se confirman en el historial al soltar.
   const [toneGesture, setToneGesture] = useState<{ control: ToneKey; value: number } | null>(null);
@@ -159,22 +162,27 @@ export function App() {
   const shownBpm = bpmDraft ?? bpm;
   const shownVolume = volumeDraft ?? volume;
   const step = sel !== null ? pattern.steps[sel] : undefined;
+  const playingKey = PATTERN_KEYS[playAt.pattern];
+  const playStep = playingKey === key ? playAt.step : -1;
+  const playingElsewhere = playingKey !== undefined && playingKey !== key;
   const undo = history.past.at(-1)?.label;
   const redo = history.future.at(-1)?.label;
 
   useEffect(() => {
-    synth.onStep = setPlayStep;
+    synth.onStep = (step, pattern) => setPlayAt({ step, pattern });
     void getFolder().then(setFolder).catch(() => {});
     return () => synth.stop();
   }, [synth]);
 
   useLayoutEffect(() => {
-    synth.pattern = pattern;
+    synth.patterns = PATTERN_KEYS.map((k) => k === key ? pattern : bank.patterns[k]);
+    synth.selected = PATTERN_KEYS.indexOf(key);
+    synth.chain = chain;
     synth.bpm = shownBpm;
     synth.setTone(tone);
     synth.setVolume(shownVolume);
     synth.rhythm = model.unified ? rhythm : { kick: false, hats: false };
-  }, [pattern, shownBpm, tone, shownVolume, synth, model.unified, rhythm]);
+  }, [bank, key, pattern, chain, shownBpm, tone, shownVolume, synth, model.unified, rhythm]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -273,6 +281,13 @@ export function App() {
     info(`COPY ${key} → ${to}`);
   }
 
+  /** Elección a mano en A–D: durante la reproducción queda en cola hasta el final del loop. */
+  function selectPattern(k: PatternKey) {
+    synth.cue(PATTERN_KEYS.indexOf(k));
+    setKey(k);
+    setSel(null);
+  }
+
   function editSel(change: (s: Step) => Step) {
     if (sel !== null && step) setStep(sel, change(step));
   }
@@ -367,6 +382,7 @@ export function App() {
         setScreen("pending");
         return;
       }
+      synth.cue(null);
       setKey("A");
       setSel(null);
       setToneGesture(null);
@@ -806,7 +822,7 @@ export function App() {
         </div>
         <div class="l-right">
           <span class="l-key">{key}</span>
-          <span class="l-pos">{playStep >= 0 ? pad(playStep + 1) : "--"}/{pad(pattern.length)}</span>
+          <span class="l-pos">{playingElsewhere && `▶${playingKey} `}{playingKey ? pad(playAt.step + 1) : "--"}/{pad(playingElsewhere ? bank.patterns[playingKey].length : pattern.length)}</span>
         </div>
       </section>
 
@@ -846,24 +862,30 @@ export function App() {
       <section class="bar" aria-label="Patrón">
         <div class="pats" role="tablist" aria-label="Variantes">
           {PATTERN_KEYS.map((k, i) => (
-            <div class="pat" key={k}>
+            <div class={k === playingKey ? "pat sounding" : "pat"} key={k}>
               <span class={k === key ? "led on" : "led"} aria-hidden="true" />
               <button id={`tab-${k}`} role="tab" aria-controls="pattern-steps" aria-selected={k === key} tabIndex={k === key ? 0 : -1}
-                class={k === key ? "btn on" : "btn"}
-                onClick={() => { setKey(k); setSel(null); }}
+                class={k === key ? "btn on" : "btn"} aria-description={k === playingKey ? "Sonando" : undefined}
+                onClick={() => selectPattern(k)}
                 onKeyDown={(e) => {
                   const positions: Record<string, number> = { ArrowRight: (i + 1) % 4, ArrowLeft: (i + 3) % 4, Home: 0, End: 3 };
                   if (!Object.hasOwn(positions, e.key)) return;
                   e.preventDefault();
                   const index = positions[e.key]!;
-                  setKey(PATTERN_KEYS[index]!);
-                  setSel(null);
+                  selectPattern(PATTERN_KEYS[index]!);
                   document.getElementById(`tab-${PATTERN_KEYS[index]!}`)?.focus();
                 }}>{k}</button>
             </div>
           ))}
         </div>
         <div class="mods">
+          <div class="mod">
+            <span class={chain ? "led on" : "led"} aria-hidden="true" />
+            <button class="btn" aria-pressed={chain} aria-label="Cadena A→B→C→D" title="Cadena A→B→C→D"
+              onClick={() => setChain((on) => !on)}>
+              <span class={chain ? "corner on" : "corner"} aria-hidden="true" />A→D
+            </button>
+          </div>
           <div class="len">
             <span class="len-label" aria-hidden="true">LEN ↕</span>
             <div class="len-box" role="slider" tabIndex={0} aria-label="Largo del patrón" aria-valuemin={1} aria-valuemax={16} aria-valuenow={pattern.length}
