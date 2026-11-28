@@ -1,4 +1,4 @@
-// Preview Web Audio estilo 303: saw → paso-altos → lowpass resonante → paso-altos → VCA → saturación.
+// Preview Web Audio estilo 303: saw o cuadrada → paso-altos → lowpass resonante → paso-altos → VCA → saturación.
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
 
 import { semitone, type Pattern, type Step } from "./domain";
@@ -76,6 +76,9 @@ export const postHpHz = (tone: Tone) => 30 + 220 * resoRatio(tone) ** 2;
 /** Ganancia que compensa el volumen que se pierde al subir la resonancia. */
 export const resoComp = (tone: Tone) => 1 + 0.35 * resoRatio(tone);
 
+/** Constante de tiempo del glide: a las 4,6 constantes (la perilla Slide) ya recorrió el 99 %. */
+export const slideTimeConstant = (tone: Tone) => tone.slide / 1000 / 4.6;
+
 export function driveLevels(amount: number) {
   const gain = driveGain(amount);
   return { input: gain, output: driveCompensation(gain) };
@@ -128,6 +131,7 @@ export class AcidSynth {
       if (!previous) param.value = value;
       else if (value !== oldValue) param.setTargetAtTime(value, now, 0.015);
     };
+    this.osc.type = this.tone.waveform === "square" ? "square" : "sawtooth";
     set(this.filter.frequency, this.tone.cutoff, previous?.cutoff);
     set(this.filter.Q, this.tone.resonance, previous?.resonance);
     set(this.postHp.frequency, postHpHz(this.tone), previous && postHpHz(previous));
@@ -150,7 +154,6 @@ export class AcidSynth {
     if (this.ctx) return this.ctx;
     const ctx = new AudioContext();
     this.osc = ctx.createOscillator();
-    this.osc.type = "sawtooth";
     this.filter = ctx.createBiquadFilter();
     this.filter.type = "lowpass";
     const highpass = () => {
@@ -375,8 +378,8 @@ export class AcidSynth {
     if (step.gate === "on") {
       const freq = hz(midiOf(step) + this.tone.tuning);
       if (this.slideFromPrev) {
-        // Slide 303: sin reataque, glide de ~60 ms hacia la nota nueva.
-        this.osc.frequency.setTargetAtTime(freq, t, 0.02);
+        // Slide 303: sin reataque, glide hacia la nota nueva.
+        this.osc.frequency.setTargetAtTime(freq, t, slideTimeConstant(this.tone));
         if (!this.tone.legacySlideAccent) accent.setTargetAtTime(Number(step.accent), t, 0.008);
       } else {
         this.osc.frequency.setValueAtTime(freq, t);

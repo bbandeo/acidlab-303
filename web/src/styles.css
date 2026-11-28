@@ -90,11 +90,11 @@ h1 { margin: 0; font: inherit; }
 .l-pos { font-size: 12px; }
 
 /* Perillas */
-.knobs { display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 12px; }
+.knobs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 12px; }
 .knob { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; }
 .k-label { font-size: 10px; font-weight: 600; letter-spacing: .16em; white-space: nowrap; }
 .k-text { font-family: var(--mono); font-size: 10px; white-space: nowrap; }
-.k-dial { position: relative; width: var(--dial); height: var(--dial); cursor: ns-resize; touch-action: none; border-radius: 50%; }
+.k-dial { position: relative; width: min(var(--dial), 100%); aspect-ratio: 1; cursor: ns-resize; touch-action: none; border-radius: 50%; }
 .k-dial > span { position: absolute; border-radius: 50%; }
 .k-ticks {
   inset: 0;
@@ -110,6 +110,11 @@ h1 { margin: 0; font: inherit; }
 .k-cap > span { position: absolute; }
 .k-cap-inner { display: none; }
 .k-pointer { left: 50%; top: 5%; width: 2px; height: 33%; margin-left: -1px; border-radius: 1px; }
+
+/* Selector de forma de onda: ocupa el lugar de una perilla */
+.wave-options { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; width: min(max(var(--dial), 44px), 100%); min-height: var(--dial); }
+.wave-btn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 0; font-size: 10px; letter-spacing: .08em; }
+.wave-btn .led { width: 4px; height: 4px; }
 
 /* Fila de patrón */
 .bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; }

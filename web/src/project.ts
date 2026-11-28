@@ -12,13 +12,17 @@ export const TONE_CONTROLS = {
   envelope: { label: "Envelope", min: 0, max: 100, step: 1, unit: "%" },
   decay: { label: "Decay", min: 0, max: 100, step: 1, unit: "%" },
   accent: { label: "Accent", min: 0, max: 100, step: 1, unit: "%" },
+  slide: { label: "Slide", min: 20, max: 200, step: 5, unit: "ms" },
   drive: { label: "Drive", min: 0, max: 100, step: 1, unit: "%" },
 };
 
 export type ToneKey = keyof typeof TONE_CONTROLS;
-export type Tone = Record<ToneKey, number> & { driveEnabled: boolean; legacySlideAccent?: true };
+export const WAVEFORMS = ["saw", "square"] as const;
+export type Waveform = (typeof WAVEFORMS)[number];
+export type Tone = Record<ToneKey, number> & { waveform: Waveform; driveEnabled: boolean; legacySlideAccent?: true };
 export const DEFAULT_TONE: Tone = {
-  tuning: 0, cutoff: 500, resonance: 12, envelope: 50, decay: 50, accent: 50, drive: 0, driveEnabled: false,
+  tuning: 0, cutoff: 500, resonance: 12, envelope: 50, decay: 50, accent: 50, slide: 60, drive: 0,
+  waveform: "saw", driveEnabled: false,
 };
 
 export interface Project {
@@ -84,8 +88,14 @@ export function parseProjectText(text: string, legacyGenerator = DEFAULT_GENERAT
   const tone: Tone = { ...DEFAULT_TONE, driveEnabled: storedTone.driveEnabled };
   if (storedTone.legacySlideAccent === true) tone.legacySlideAccent = true;
   else if (storedTone.legacySlideAccent !== undefined) throw new Error("Compatibilidad de Accent inválida");
-  // Tuning llegó después del formato v1: los proyectos anteriores no lo traen.
-  if (storedTone.tuning === undefined) storedTone.tuning = DEFAULT_TONE.tuning;
+  if (storedTone.waveform !== undefined) {
+    if (!WAVEFORMS.includes(storedTone.waveform as Waveform)) throw new Error("Forma de onda inválida");
+    tone.waveform = storedTone.waveform as Waveform;
+  }
+  // Tuning y Slide llegaron después del formato v1: los proyectos anteriores no los traen.
+  for (const key of ["tuning", "slide"] as const) {
+    if (storedTone[key] === undefined) storedTone[key] = DEFAULT_TONE[key];
+  }
   for (const key of Object.keys(TONE_CONTROLS) as ToneKey[]) {
     const { min, max } = TONE_CONTROLS[key];
     tone[key] = numberIn(storedTone[key], min, max, TONE_CONTROLS[key].label);

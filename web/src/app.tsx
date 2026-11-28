@@ -3,7 +3,7 @@ import { BankError, cloneBank, NOTES, PATTERN_KEYS, type Bank, type Note, type P
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
 import { deliver, download, importFile, jsonFile, seqFiles, type Imported } from "./io";
 import { MidiPanel } from "./midi-panel";
-import { createProject, DEFAULT_GENERATOR, DEFAULT_TONE, parseGenerator, parseProjectText, projectText, TONE_CONTROLS, type Project, type ToneKey } from "./project";
+import { createProject, DEFAULT_GENERATOR, DEFAULT_TONE, parseGenerator, parseProjectText, projectText, TONE_CONTROLS, WAVEFORMS, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
@@ -50,13 +50,18 @@ type Screen = "root" | "themes" | "gen" | "file" | "midi" | "drafts" | "import" 
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
-/** Perillas del panel, en el orden del TD-3. Volume es local; el resto vive en el proyecto. */
-const PANEL_KNOBS: { key: ToneKey | "volume"; label: string }[] = [
+/** Controles del panel, en dos filas de cinco. Volume es local; el resto vive en el proyecto. */
+const PANEL_KNOBS: { key: ToneKey | "waveform" | "volume"; label: string }[] = [
   { key: "tuning", label: "TUNING" }, { key: "cutoff", label: "CUT OFF" },
   { key: "resonance", label: "RESO" }, { key: "envelope", label: "ENV MOD" },
   { key: "decay", label: "DECAY" }, { key: "accent", label: "ACCENT" },
+  { key: "slide", label: "SLIDE" }, { key: "waveform", label: "WAVE" },
   { key: "drive", label: "DRIVE" }, { key: "volume", label: "VOLUME" },
 ];
+const WAVE_LABELS: Record<Waveform, { text: string; name: string }> = {
+  saw: { text: "SAW", name: "Diente de sierra" },
+  square: { text: "SQR", name: "Cuadrada" },
+};
 const VOLUME = { min: 0, max: 100, step: 1, unit: "%", initial: 70 };
 
 // Notas de un paso como índice 0–35 (octava −1 a +1), para tocar y arrastrar semitonos.
@@ -747,6 +752,18 @@ export function App() {
             return <Knob key={control} label={label} value={shownVolume} {...VOLUME}
               preview={setVolumeDraft} cancel={() => setVolumeDraft(null)}
               commit={(v) => { setVolumeDraft(null); setVolume(v); setPref("volume", String(v)); }} />;
+          }
+          if (control === "waveform") {
+            return <div class="knob wave" key={control} role="group" aria-label="Forma de onda">
+              <span class="k-label" aria-hidden="true">{label}</span>
+              <div class="wave-options">
+                {WAVEFORMS.map((waveform) => <button key={waveform} class="btn wave-btn" aria-pressed={tone.waveform === waveform}
+                  aria-label={WAVE_LABELS[waveform].name}
+                  onClick={() => commit((p) => ({ ...p, tone: { ...p.tone, waveform } }), "cambio de forma de onda")}>
+                  <span class={tone.waveform === waveform ? "led on" : "led"} aria-hidden="true" />{WAVE_LABELS[waveform].text}
+                </button>)}
+              </div>
+            </div>;
           }
           const { min, max, step: increment, unit } = TONE_CONTROLS[control];
           return <Knob key={control} label={label} value={tone[control]} min={min} max={max} step={increment} unit={unit}

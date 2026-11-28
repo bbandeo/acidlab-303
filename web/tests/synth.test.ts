@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { DEFAULT_TONE } from "../src/project";
-import { noteEnvelope, driveCurve, driveLevels, volumeGain, vcaCurve, vcaLevels, filterDepths, postHpHz, resoComp } from "../src/synth";
+import { noteEnvelope, driveCurve, driveLevels, volumeGain, vcaCurve, vcaLevels, filterDepths, postHpHz, resoComp, slideTimeConstant } from "../src/synth";
 
 it("uses legacy attacks at migration values and preserves unaccented amplitude", () => {
   expect(noteEnvelope(DEFAULT_TONE, false)).toEqual({ peak: 0.55, excursion: 2400, decay: 0.12 });
@@ -81,4 +81,11 @@ it("varies the compensated saturation curve while retaining symmetry", () => {
 it("keeps the previous output level at the default volume", () => {
   expect(volumeGain(70)).toBeCloseTo(0.98);
   expect(volumeGain(0)).toBe(0);
+});
+
+it("completa el 99 % del glide en el tiempo de la perilla Slide", () => {
+  for (const slide of [20, 60, 200]) {
+    const tau = slideTimeConstant({ ...DEFAULT_TONE, slide });
+    expect(1 - Math.exp(-slide / 1000 / tau)).toBeCloseTo(0.99, 2);
+  }
 });

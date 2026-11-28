@@ -30,9 +30,9 @@ Archivo: `web/src/synth.ts` (`AcidSynth.ensure`, `applyTone`, `schedule`).
 
 ## Feature 2: onda cuadrada y perilla de slide. Esfuerzo S
 Archivos: `web/src/project.ts`, `web/src/synth.ts`, `web/src/app.tsx`.
-- [ ] **2.1** `Tone.waveform: "saw" | "square"`, default `"saw"`, opcional al parsear. Selector en el panel junto a Drive. `osc.type` se actualiza en `applyTone`.
-- [ ] **2.2** `slide` en `TONE_CONTROLS` (20–200 ms, default 60). Si falta al parsear, toma el default. En `schedule` se usa `setTargetAtTime(freq, t, slide/1000/4.6)`.
-- [ ] **2.3** Tests en `tests/project.test.ts`: un proyecto sin estos campos carga con los defaults y un valor fuera de rango da error.
+- [x] **2.1** `Tone.waveform: "saw" | "square"`, default `"saw"`, opcional al parsear. Selector en el panel junto a Drive. `osc.type` se actualiza en `applyTone`.
+- [x] **2.2** `slide` en `TONE_CONTROLS` (20–200 ms, default 60). Si falta al parsear, toma el default. En `schedule` se usa `setTargetAtTime(freq, t, slide/1000/4.6)`.
+- [x] **2.3** Tests en `tests/project.test.ts`: un proyecto sin estos campos carga con los defaults y un valor fuera de rango da error.
 
 ## Feature 3: operaciones de patrón (F06). Esfuerzo S
 Archivos: `web/src/domain.ts` (funciones puras), `web/src/app.tsx` (menú).

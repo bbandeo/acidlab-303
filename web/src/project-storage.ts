@@ -1,5 +1,5 @@
 import type { FileTarget, Folder } from "./project-files";
-import { projectText, type Project } from "./project";
+import { parseProjectText, projectText, type Project } from "./project";
 
 export type DraftRevision = { session: string; updated: number };
 export type Draft = DraftRevision & {
@@ -70,8 +70,24 @@ export const putFolder = (folder: Folder) =>
 export const getFolder = (): Promise<Folder | undefined> =>
   transaction("settings", "readonly", (store) => store.get("folder"));
 
+/** Completa con sus defaults los campos que no existían cuando se guardó el texto. */
+function upgradeText(text: string): string {
+  try {
+    return projectText(parseProjectText(text).project);
+  } catch {
+    return text;
+  }
+}
+
+/** Los borradores se guardan como objetos: hay que actualizarlos igual que a un archivo. */
+export function upgradeDraft(draft: Draft): Draft {
+  const project = JSON.parse(upgradeText(projectText(draft.project))) as Project;
+  return { ...draft, project, baseline: upgradeText(draft.baseline) };
+}
+
 export async function getDrafts(): Promise<Draft[]> {
-  const all: Draft[] = await transaction("drafts", "readonly", (store) => store.getAll());
+  const stored: Draft[] = await transaction("drafts", "readonly", (store) => store.getAll());
+  const all = stored.map(upgradeDraft);
   const saved = new Map<string, Saved[]>();
   await Promise.all([...new Set(all.map(({ project }) => project.id))].map(async (id) => {
     saved.set(id, (await savedForProject(id)).sort((a, b) => b.updated - a.updated));
@@ -85,7 +101,7 @@ export async function getDrafts(): Promise<Draft[]> {
     if (replaced.has(key(project.id, draft)) || content === baseline) return null;
     const records = saved.get(project.id) ?? [];
     const lastSave = target ? await sameFile(records, target.file) : records.find((record) => record.session === session);
-    return content === lastSave?.baseline ? null : draft;
+    return lastSave && content === upgradeText(lastSave.baseline) ? null : draft;
   }));
   return recoverable.filter((draft) => draft !== null).sort((a, b) => b.updated - a.updated);
 }
