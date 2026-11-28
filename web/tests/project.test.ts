@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { PATTERN_KEYS } from "../src/domain";
 import { seqFiles } from "../src/io";
-import { createHistory, createProject, moveHistory, commitHistory, parseProjectText, projectText, DEFAULT_TONE } from "../src/project";
+import { createHistory, createProject, moveHistory, commitHistory, parseProjectText, projectText, addTap, tapBpm, DEFAULT_TONE } from "../src/project";
 import { upgradeDraft } from "../src/project-storage";
 import { json } from "./fixtures";
 
@@ -85,4 +85,48 @@ it("completa los borradores viejos sin marcarlos como modificados", () => {
   const draft = upgradeDraft({ project: stored, baseline: JSON.stringify(stored), session: "s", updated: 1 });
   expect(draft.project).toEqual(project);
   expect(draft.baseline).toBe(projectText(project));
+});
+
+it("carga con los defaults un proyecto guardado sin Swing ni Gate y conserva los elegidos", () => {
+  const project = createProject();
+  const stored = JSON.parse(projectText(project));
+  delete stored.swing;
+  delete stored.gate;
+  const opened = parseProjectText(JSON.stringify(stored)).project;
+  expect(opened).toMatchObject({ swing: 0, gate: 0.55 });
+  expect(projectText(opened)).toBe(projectText(project));
+  const edited = { ...project, swing: 0.75, gate: 0.1 };
+  expect(parseProjectText(projectText(edited)).project).toEqual(edited);
+  const draft = upgradeDraft({ project: stored, baseline: JSON.stringify(stored), session: "s", updated: 1 });
+  expect(draft.project).toEqual(project);
+  expect(draft.baseline).toBe(projectText(project));
+});
+
+it("rechaza Swing y Gate fuera de rango, sin cambiar los .seq", async () => {
+  const project = createProject();
+  const stored = JSON.parse(projectText(project));
+  const withValues = (values: object) => JSON.stringify({ ...stored, ...values });
+  for (const swing of [-0.05, 0.8, "0", null]) expect(() => parseProjectText(withValues({ swing }))).toThrow(/Swing/);
+  for (const gate of [0.05, 1.05, "1", null]) expect(() => parseProjectText(withValues({ gate }))).toThrow(/Gate/);
+  const bytes = (values: object) => Promise.all(
+    seqFiles(parseProjectText(withValues(values)).project.bank).map((file) => file.arrayBuffer()));
+  expect(await bytes({ swing: 0.5, gate: 1 })).toEqual(await bytes({}));
+});
+
+it("marca el tempo con el promedio de los últimos 4 intervalos", () => {
+  const tap = (times: number[]) => tapBpm(times.reduce<number[]>(addTap, []));
+  expect(tap([])).toBeNull();
+  expect(tap([1000])).toBeNull();
+  expect(tap([0, 500])).toBe(120);
+  expect(tap([0, 480, 1000])).toBe(120);
+  // El primer intervalo (700 ms) ya quedó afuera.
+  expect(tap([0, 700, 1200, 1700, 2200, 2700])).toBe(120);
+});
+
+it("limita el tap tempo a 80–160 y empieza de nuevo tras una pausa", () => {
+  const tap = (times: number[]) => tapBpm(times.reduce<number[]>(addTap, []));
+  expect(tap([0, 1500])).toBe(80);
+  expect(tap([0, 100])).toBe(160);
+  expect(tap([0, 500, 5000])).toBeNull();
+  expect(tap([0, 500, 5000, 5400])).toBe(150);
 });

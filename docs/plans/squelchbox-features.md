@@ -61,12 +61,12 @@ Archivos: `web/src/synth.ts`, `web/src/app.tsx`.
 
 ## Feature 6: swing, duración del gate y tap tempo. Esfuerzo S
 Archivos: `web/src/synth.ts`, `web/src/project.ts`, `web/src/app.tsx`.
-- [ ] **6.1** `Project.swing` (0–0,75, default 0) y `Project.gate` (0,1–1, default 0,55), opcionales al parsear. `stepDuration` pasa a `stepLength(bpm, triplet, swing, i)`: el paso par dura `d·(1+swing)` y el impar `d·(1−swing)`.
-- [ ] **6.2** En `schedule`, el gate se cierra en `dur·gate` en lugar del 0,55 fijo.
-- [ ] **6.3** Al cambiar el BPM durante la reproducción, `nextTime` se reescala para conservar la posición dentro del paso.
-- [ ] **6.4** Tap tempo: promedio de los últimos 4 intervalos, limitado a 80–160 (el rango que valida `parseProjectText`).
-- [ ] **6.5** `.mid` (Feature 4) aplica swing en los ticks. La interfaz marca "solo preview/.mid, no va al TD-3".
-- [ ] **6.6** Tests: un par de pasos dura siempre `2d` con cualquier swing; la posición se conserva al cambiar el BPM.
+- [x] **6.1** `Project.swing` (0–0,75, default 0) y `Project.gate` (0,1–1, default 0,55), opcionales al parsear. `stepDuration` pasa a `stepLength(bpm, triplet, swing, i)`: el paso par dura `d·(1+swing)` y el impar `d·(1−swing)`.
+- [x] **6.2** En `schedule`, el gate se cierra en `dur·gate` en lugar del 0,55 fijo.
+- [x] **6.3** Al cambiar el BPM durante la reproducción, `nextTime` se reescala para conservar la posición dentro del paso.
+- [x] **6.4** Tap tempo: promedio de los últimos 4 intervalos, limitado a 80–160 (el rango que valida `parseProjectText`).
+- [x] **6.5** `.mid` (Feature 4) aplica swing en los ticks. La interfaz marca "solo preview/.mid, no va al TD-3".
+- [x] **6.6** Tests: un par de pasos dura siempre `2d` con cualquier swing; la posición se conserva al cambiar el BPM.
 
 ## Feature 7: exportar WAV en el navegador. Esfuerzo S–M (depende de 1, 2 y 5)
 Archivos: `web/src/synth.ts` (refactor), `web/src/wav.ts` (nuevo).

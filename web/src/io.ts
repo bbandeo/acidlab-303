@@ -18,9 +18,9 @@ export function jsonFile(bank: Bank): File {
 }
 
 /** Un patrón, o sin `key` el banco entero: A→B→C→D seguidos. */
-export function midiFile(bank: Bank, bpm: number, key?: PatternKey): File {
+export function midiFile(bank: Bank, bpm: number, key?: PatternKey, swing = 0): File {
   const patterns = key ? bank.patterns[key] : PATTERN_KEYS.map((k) => bank.patterns[k]);
-  return new File([encodeSmf(patterns, bpm)], key ? `${bank.name}-${key}.mid` : `${bank.name}.mid`, { type: "audio/midi" });
+  return new File([encodeSmf(patterns, bpm, swing)], key ? `${bank.name}-${key}.mid` : `${bank.name}.mid`, { type: "audio/midi" });
 }
 
 export function download(file: File): void {

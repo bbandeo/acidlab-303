@@ -147,6 +147,51 @@ describe("encodeSmf", () => {
   });
 });
 
+describe("encodeSmf con swing", () => {
+  it("alarga los pasos pares y acorta los impares sin cambiar el largo", () => {
+    expect(events(encodeSmf(pattern([{}, {}, {}, {}]), 120, 0.5))).toEqual({
+      notes: [
+        [0, "on", 36, 90], [32, "off", 36, 0], [36, "on", 36, 90], [47, "off", 36, 0],
+        [48, "on", 36, 90], [80, "off", 36, 0], [84, "on", 36, 90], [95, "off", 36, 0],
+      ],
+      end: 96,
+    });
+  });
+
+  it("redondea a ticks enteros y cada pareja sigue durando dos pasos", () => {
+    for (let swing = 0; swing <= 0.75; swing += 0.05) {
+      for (const triplet of [false, true]) {
+        const { notes, end } = events(encodeSmf(pattern([{}, {}, {}, {}], triplet), 120, swing));
+        const base = triplet ? 32 : 24;
+        expect(notes.filter((n) => n[1] === "on").map((n) => n[0]))
+          .toEqual([0, Math.round(base * (1 + swing)), 2 * base, 2 * base + Math.round(base * (1 + swing))]);
+        expect(end).toBe(4 * base);
+      }
+    }
+  });
+
+  it("respeta tie y slide con el swing al máximo", () => {
+    // Pasos de 42 y 6 ticks.
+    const p = pattern([{ slide: true }, { note: "D", slide: true }, { note: "E" }, tie]);
+    expect(events(encodeSmf(p, 120, 0.75)).notes).toEqual([
+      [0, "on", 36, 90], [42, "on", 38, 90], [43, "off", 36, 0],
+      [48, "on", 40, 90], [49, "off", 38, 0], [95, "off", 40, 0],
+    ]);
+  });
+
+  it("reinicia el swing en cada patrón y deja derecho el paso sin pareja", () => {
+    const chain = [pattern([{}, {}, { slide: true }]), pattern([{ note: "D" }, {}], true), pattern([{ note: "E" }])];
+    expect(events(encodeSmf(chain, 120, 0.5))).toEqual({
+      notes: [
+        [0, "on", 36, 90], [32, "off", 36, 0], [36, "on", 36, 90], [47, "off", 36, 0],
+        [48, "on", 36, 90], [72, "on", 38, 90], [73, "off", 36, 0], [114, "off", 38, 0],
+        [120, "on", 36, 90], [134, "off", 36, 0], [136, "on", 40, 90], [157, "off", 40, 0],
+      ],
+      end: 160,
+    });
+  });
+});
+
 describe("midiFile", () => {
   it("exporta un patrón o los cuatro seguidos", async () => {
     const { bank } = createProject();
@@ -158,5 +203,7 @@ describe("midiFile", () => {
     expect(all.type).toBe("audio/midi");
     const total = PATTERN_KEYS.reduce((n, k) => n + bank.patterns[k].length * (bank.patterns[k].triplet ? 32 : 24), 0);
     expect(events(new Uint8Array(await all.arrayBuffer())).end).toBe(total);
+    const swung = midiFile(bank, 130, "B", 0.5);
+    expect(new Uint8Array(await swung.arrayBuffer())).toEqual(encodeSmf(bank.patterns.B, 130, 0.5));
   });
 });

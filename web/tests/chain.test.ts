@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearPattern, type Pattern, type Step } from "../src/domain";
-import { AcidSynth, nextPosition, stepDuration } from "../src/synth";
+import { AcidSynth, nextPosition, stepLength } from "../src/synth";
 import { createProject } from "../src/project";
 
 const silent = clearPattern(createProject().bank.patterns.A);
@@ -36,7 +36,7 @@ const named = (name: "C" | "D" | "E" | "F", length = 2, triplet = false): Patter
 });
 const heard = () => played.map((e) => e.step.note).join("");
 const BPM = 120;
-const STEP = stepDuration(BPM, false);
+const STEP = stepLength(BPM, false, 0, 0);
 
 function run(seconds: number): void {
   for (let passed = 0; passed < seconds - 1e-9; passed += 0.025) {
@@ -162,7 +162,7 @@ it("usa el largo y el tresillo de cada patrón", async () => {
   await synth.start();
   run(8 * STEP);
   expect(heard().slice(0, 7)).toBe("CDDDEFC");
-  const triplet = stepDuration(BPM, true);
+  const triplet = stepLength(BPM, true, 0, 0);
   const gaps = played.slice(1, 7).map((e, i) => e.t - played[i]!.t);
   for (const [i, gap] of [STEP, triplet, triplet, triplet, STEP, STEP].entries()) expect(gaps[i]).toBeCloseTo(gap);
 });
@@ -172,13 +172,94 @@ it("tras una pestaña suspendida retoma donde iría la cadena, sin disparar lo v
   synth.chain = true;
   await synth.start();
   const first = played[0]!.t;
-  const loop = 6 * STEP + 2 * stepDuration(BPM, true);
+  const loop = 6 * STEP + 2 * stepLength(BPM, true, 0, 0);
   played = [];
   // Diez vueltas enteras y un poco más allá del comienzo de C.
-  const resume = first + 10 * loop + 2 * STEP + 2 * stepDuration(BPM, true) - 0.01;
+  const resume = first + 10 * loop + 2 * STEP + 2 * stepLength(BPM, true, 0, 0) - 0.01;
   clock.currentTime = resume;
   vi.advanceTimersByTime(25);
   expect(played).toHaveLength(1);
   expect(played[0]!.step.note).toBe("E");
   expect(played[0]!.t).toBeCloseTo(resume + 0.01);
+});
+
+const gapsOf = (count: number) => played.slice(1, count + 1).map((e, i) => e.t - played[i]!.t);
+const expectGaps = (expected: number[]) => {
+  for (const [i, gap] of gapsOf(expected.length).entries()) expect(gap).toBeCloseTo(expected[i]!);
+};
+
+it("un par de pasos dura siempre dos pasos, con cualquier swing", () => {
+  for (const swing of [0, 0.05, 0.33, 0.5, 0.75]) {
+    for (const triplet of [false, true]) {
+      const d = stepLength(BPM, triplet, 0, 0);
+      expect(stepLength(BPM, triplet, swing, 4)).toBeCloseTo(d * (1 + swing));
+      expect(stepLength(BPM, triplet, swing, 5)).toBeCloseTo(d * (1 - swing));
+      expect(stepLength(BPM, triplet, swing, 4) + stepLength(BPM, triplet, swing, 5)).toBeCloseTo(2 * d);
+    }
+  }
+});
+
+it("aplica el swing por patrón en la cadena; el paso sin pareja de un LEN impar va derecho", async () => {
+  synth.patterns = [named("C", 3), named("D", 2, true), named("E", 1), named("F", 2)];
+  synth.chain = true;
+  synth.swing = 0.5;
+  await synth.start();
+  run(10 * STEP);
+  const t = stepLength(BPM, true, 0, 0);
+  expectGaps([1.5 * STEP, 0.5 * STEP, STEP, 1.5 * t, 0.5 * t, STEP, 1.5 * STEP, 0.5 * STEP, 1.5 * STEP]);
+});
+
+it("tras una pestaña suspendida retoma en la grilla con swing", async () => {
+  synth.patterns[0] = named("C", 3);
+  synth.swing = 0.5;
+  await synth.start();
+  const first = played[0]!.t;
+  played = [];
+  // Diez vueltas de tres pasos: el segundo paso de la siguiente cae un paso y medio después.
+  const resume = first + 30 * STEP + 1.5 * STEP - 0.01;
+  clock.currentTime = resume;
+  vi.advanceTimersByTime(25);
+  // Entran dos en la ventana de agenda: el corto que toca y el que le sigue.
+  expect(played).toHaveLength(2);
+  expect(played[0]!.t).toBeCloseTo(resume + 0.01);
+  expectGaps([0.5 * STEP]);
+});
+
+it("con swing, bombo y hats siguen en la grilla", async () => {
+  const drums: { kind: string; at: number }[] = [];
+  Object.assign(synth, { scheduleDrum: (_: unknown, kind: string, at: number) => drums.push({ kind, at }) });
+  synth.patterns[0] = named("C", 8);
+  synth.rhythm = { kick: true, hats: true };
+  synth.swing = 0.75;
+  await synth.start();
+  run(8 * STEP);
+  expect(drums.slice(0, 5).map((d) => d.kind)).toEqual(["kick", "hats", "kick", "hats", "kick"]);
+  for (const [i, { at }] of drums.slice(0, 5).entries()) expect(at - drums[0]!.at).toBeCloseTo(2 * i * STEP);
+});
+
+it.each([
+  { caso: "sube", bpm: 160 },
+  { caso: "baja", bpm: 80 },
+])("si el BPM $caso sonando, conserva la posición dentro del paso", async ({ bpm }) => {
+  synth.patterns[0] = named("C", 8);
+  await synth.start();
+  const first = played[0]!.t;
+  // A mitad del primer paso, antes de que se agende el segundo.
+  clock.currentTime = first + STEP / 2;
+  synth.bpm = bpm;
+  expect(synth.bpm).toBe(bpm);
+  run(3 * STEP);
+  // Quedaba medio paso: sigue quedando medio paso, al tempo nuevo.
+  const next = stepLength(bpm, false, 0, 0);
+  expectGaps([STEP / 2 + next / 2, next]);
+});
+
+it("si el paso agendado todavía no empezó, el BPM nuevo le cambia la duración sin moverlo", async () => {
+  synth.patterns[0] = named("C", 8);
+  await synth.start();
+  expect(played[0]!.t).toBeGreaterThan(clock.currentTime);
+  synth.bpm = 100;
+  synth.bpm = 160; // Los cambios seguidos de un arrastre no acumulan error.
+  run(3 * STEP);
+  expectGaps([stepLength(160, false, 0, 0), stepLength(160, false, 0, 0)]);
 });

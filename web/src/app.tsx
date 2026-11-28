@@ -3,7 +3,7 @@ import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, 
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
 import { deliver, download, importFile, jsonFile, midiFile, seqFiles, type Imported } from "./io";
 import { MidiPanel } from "./midi-panel";
-import { createProject, DEFAULT_GENERATOR, DEFAULT_TONE, parseGenerator, parseProjectText, projectText, TONE_CONTROLS, WAVEFORMS, type Project, type ToneKey, type Waveform } from "./project";
+import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, GROOVE_CONTROLS, parseGenerator, parseProjectText, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
@@ -21,7 +21,7 @@ import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, Value
 import { version } from "../package.json";
 
 const randomSeed = () => Math.floor(Math.random() * 100000);
-const legacyBpm = () => Math.min(160, Math.max(80, Number(getPref("bpm")) || 128));
+const legacyBpm = () => Math.min(BPM_RANGE.max, Math.max(BPM_RANGE.min, Number(getPref("bpm")) || 128));
 const pad = (n: number) => String(n).padStart(2, "0");
 
 function loadOpts(): GenerateOptions {
@@ -46,7 +46,7 @@ function loadTheme(): PanelTheme {
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
-type Screen = "root" | "themes" | "gen" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
+type Screen = "root" | "themes" | "gen" | "groove" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
@@ -83,6 +83,8 @@ const TRANSPOSITIONS = [
   { label: "Subir un semitono", semis: 1 }, { label: "Bajar un semitono", semis: -1 },
   { label: "Subir una octava", semis: 12 }, { label: "Bajar una octava", semis: -12 },
 ];
+const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
+
 /** Una marca por paso, para ver en el menú el efecto de rotar y transponer. */
 const stepMark = (s: Step) => s.gate === "off" ? "·" : s.gate === "tie" ? "—"
   : `${s.note}${s.octave > 0 ? "+" : s.octave < 0 ? "−" : ""}`;
@@ -106,7 +108,7 @@ function stepDescription(s: Step, beyond: boolean): string {
 export function App() {
   const session = useProject(() => createProject(loadOpts(), legacyBpm()));
   const { current, history, sessionId, dirty, recoverable, draftError, target, commit, move } = session;
-  const { bank, generator: opts, bpm } = current;
+  const { bank, generator: opts, bpm, swing, gate } = current;
   const [key, setKey] = useState<PatternKey>("A");
   const [sel, setSel] = useState<number | null>(null);
   /** Paso y patrón que están sonando (-1 con el secuenciador detenido). */
@@ -145,6 +147,7 @@ export function App() {
     files: [new File([""], "patron.seq", { type: "application/octet-stream" })],
   }), []);
   const fileInput = useRef<HTMLInputElement>(null);
+  const taps = useRef<number[]>([]);
   const latest = useRef({ current, dirty });
   latest.current = { current, dirty };
 
@@ -179,10 +182,12 @@ export function App() {
     synth.selected = PATTERN_KEYS.indexOf(key);
     synth.chain = chain;
     synth.bpm = shownBpm;
+    synth.swing = swing;
+    synth.gate = gate;
     synth.setTone(tone);
     synth.setVolume(shownVolume);
     synth.rhythm = model.unified ? rhythm : { kick: false, hats: false };
-  }, [bank, key, pattern, chain, shownBpm, tone, shownVolume, synth, model.unified, rhythm]);
+  }, [bank, key, pattern, chain, shownBpm, swing, gate, tone, shownVolume, synth, model.unified, rhythm]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -243,6 +248,21 @@ export function App() {
 
   function cycle<T extends string>(list: readonly T[], value: T, by: number): T {
     return list[(list.indexOf(value) + by + list.length) % list.length]!;
+  }
+
+  /** Avanza Swing o Gate de a un paso; en los extremos da la vuelta. */
+  function grooveStep(control: GrooveKey, by: 1 | -1) {
+    const { label, min, max, step: increment } = GROOVE_CONTROLS[control];
+    commit((p) => {
+      const next = Math.round((p[control] + by * increment) * 100) / 100;
+      return { ...p, [control]: next > max ? min : next < min ? max : next };
+    }, `cambio de ${label.toLowerCase()}`);
+  }
+
+  function tapTempo(now: number) {
+    taps.current = addTap(taps.current, now);
+    const tapped = tapBpm(taps.current);
+    if (tapped !== null) commit((p) => ({ ...p, bpm: tapped }), "tempo");
   }
 
   function doGenerate(seed = opts.seed) {
@@ -526,7 +546,7 @@ export function App() {
   /** Sin `only` exporta el banco entero. */
   async function exportMidi(only?: PatternKey) {
     try {
-      const file = midiFile(bank, bpm, only);
+      const file = midiFile(bank, bpm, only, swing);
       const result = await deliver([file], file.name);
       if (result !== "cancelled") info(result === "shared" ? `${file.name} compartido` : "MIDI ↓");
     } catch (e) {
@@ -587,13 +607,14 @@ export function App() {
     const titles: Record<Screen, string> = {
       root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
       import: "IMPORTAR .SEQ", pending: "SIN GUARDAR", about: "ACERCA DE",
-      samples: "EJEMPLOS", guides: "GUÍAS",
+      samples: "EJEMPLOS", guides: "GUÍAS", groove: "TEMPO Y SWING",
     };
     return (
       <MenuShell title={titles[screen]} footer={bank.name} onBack={backMenu} onClose={closeMenu}>
         {screen === "root" && <div class="m-sections"><div class="m-list">
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
           <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
+          <MenuItem label="TEMPO Y SWING" sub={`${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`} onClick={() => setScreen("groove")} />
           <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq y .mid"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
@@ -658,6 +679,21 @@ export function App() {
           <PrimaryButton onClick={() => doGenerate()}>GENERAR</PrimaryButton>
         </div>}
 
+        {screen === "groove" && <div class="m-fill">
+          <div class="m-list">
+            <InfoRow label="TEMPO" value={`${bpm} BPM`} />
+            {(["swing", "gate"] as const).map((control) => <ValueRow key={control} label={GROOVE_CONTROLS[control].label.toUpperCase()}
+              value={percent(current[control])} onClick={() => grooveStep(control, 1)} onPrev={() => grooveStep(control, -1)} />)}
+          </div>
+          <MenuNote>Swing: solo preview/.mid, no va al TD-3. Gate: solo preview, no va al TD-3 ni cambia el .mid.</MenuNote>
+          <div class="m-spacer" />
+          <MenuNote>Marcá el pulso (negras) con TAP: desde el segundo toque cambia el tempo.</MenuNote>
+          {/* Se mide al apoyar el dedo; el click sin puntero es el del teclado. */}
+          <button type="button" class="m-primary m-tap"
+            onPointerDown={(e) => { if (e.button === 0) tapTempo(e.timeStamp); }}
+            onClick={(e) => { if (e.detail === 0) tapTempo(e.timeStamp); }}>TAP TEMPO</button>
+        </div>}
+
         {screen === "pattern" && <div class="m-sections">
           <MenuNote>{stored.steps.slice(0, stored.length).map(stepMark).join("  ")}</MenuNote>
           <div class="m-file-group"><h2 class="m-group-title">Rotar</h2><div class="m-list">
@@ -711,8 +747,8 @@ export function App() {
           {canShareSeq && <ActionRow label="Compartir .seq" sub="Drive, Telegram…" onClick={() => void sharePatterns()} />}
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">MIDI .mid</h2><div class="m-list">
-          <ActionRow label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · ${bank.name}-${key}.mid`} onClick={() => void exportMidi(key)} />
-          <ActionRow label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · ${bank.name}.mid`} onClick={() => void exportMidi()} />
+          <ActionRow label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · swing ${percent(swing)} · ${bank.name}-${key}.mid`} onClick={() => void exportMidi(key)} />
+          <ActionRow label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · swing ${percent(swing)} · ${bank.name}.mid`} onClick={() => void exportMidi()} />
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">Banco</h2><div class="m-list">
           <ActionRow label="Descargar banco JSON" sub={`${bank.name}.json`} onClick={() => { download(jsonFile(bank)); info("JSON ↓"); }} />
@@ -804,16 +840,16 @@ export function App() {
             <div class="l-name">{bank.name}</div>
             <div class="l-status" title={fullStatus} aria-label={fullStatus}>{status}</div>
           </>}
-        <div class="l-bpm" role="slider" tabIndex={0} aria-label="Tempo" aria-valuemin={80} aria-valuemax={160} aria-valuenow={shownBpm} aria-valuetext={`${shownBpm} BPM`}
+        <div class="l-bpm" role="slider" tabIndex={0} aria-label="Tempo" aria-valuemin={BPM_RANGE.min} aria-valuemax={BPM_RANGE.max} aria-valuenow={shownBpm} aria-valuetext={`${shownBpm} BPM`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
-            dragValue(e, { value: bpm, min: 80, max: 160, px: 6 }, setBpmDraft, (v) => {
+            dragValue(e, { value: bpm, ...BPM_RANGE, px: 6 }, setBpmDraft, (v) => {
               setBpmDraft(null);
               if (v !== null) commit((p) => ({ ...p, bpm: v }), "tempo");
             });
           }}
           onKeyDown={(e) => {
-            const v = sliderKey(e.key, bpm, 80, 160);
+            const v = sliderKey(e.key, bpm, BPM_RANGE.min, BPM_RANGE.max);
             if (v === null) return;
             e.preventDefault();
             commit((p) => ({ ...p, bpm: v }), "tempo");

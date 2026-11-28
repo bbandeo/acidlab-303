@@ -3,7 +3,7 @@
 
 import { semitone, type Pattern, type Step } from "./domain";
 
-import { DEFAULT_TONE, TONE_CONTROLS, type Tone } from "./project";
+import { DEFAULT_TONE, GROOVE_CONTROLS, TONE_CONTROLS, type Tone } from "./project";
 
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_S = 0.1;
@@ -22,9 +22,22 @@ const VCA_BIAS = 0.12;
 /** Nivel con el que la señal entra a la curva (se recupera a la salida): bajo, para que sature suave y el acento se note. */
 const VCA_LEVEL = 0.3;
 
-export function stepDuration(bpm: number, triplet: boolean): number {
-  return 60 / bpm / (triplet ? 3 : 4);
+const ATTACK_S = 0.004;
+/** El gate nunca cierra antes: una rampa de ataque posterior al cierre lo pisaría y la nota quedaría abierta. */
+const MIN_OPEN_S = 0.005;
+/** Release del gate; se acorta si queda poco hasta el paso siguiente. */
+const RELEASE_S = 0.01;
+const releaseBefore = (gap: number) => Math.min(RELEASE_S, gap / 4);
+/** Margen mínimo entre el cierre del gate y el paso que sigue: con Gate al máximo, el reataque no chasquea. */
+const GATE_GAP_S = 0.008;
+
+/** Duración del paso `i`: con swing, el par se alarga lo mismo que se acorta el impar que le sigue. */
+export function stepLength(bpm: number, triplet: boolean, swing: number, i: number): number {
+  return 60 / bpm / (triplet ? 3 : 4) * (i % 2 ? 1 - swing : 1 + swing);
 }
+
+/** Swing que le toca al paso `i`: el que queda sin pareja al final de un LEN impar va derecho y no corre el tempo. */
+export const pairSwing = (swing: number, i: number, length: number) => (i | 1) < length ? swing : 0;
 
 export function midiOf(step: Step): number {
   return 36 + 12 * step.octave + semitone(step.note); // C2 = octava 0
@@ -124,6 +137,11 @@ export class AcidSynth {
   private timer: ReturnType<typeof setInterval> | null = null;
   private stepTimers = new Set<ReturnType<typeof setTimeout>>();
   private nextTime = 0;
+  /** Comienzo del último paso agendado. */
+  private lastTime = 0;
+  /** Cierre del gate que dejó agendado ese paso; null si no cierra (silencio, tie o slide). */
+  private gateClose: { at: number; release: number } | null = null;
+  private tempo = 128;
   /** Próximo paso a agendar. */
   private position: Position = { pi: 0, i: 0 };
   private cued: number | null = null;
@@ -139,10 +157,53 @@ export class AcidSynth {
   selected = 0;
   /** Reproducir la cadena A→B→C→D. */
   chain = false;
-  bpm = 128;
+  /** Swing (0–0,75) y parte del paso que dura el gate (0,1–1). */
+  swing: number = GROOVE_CONTROLS.swing.initial;
+  gate: number = GROOVE_CONTROLS.gate.initial;
   rhythm = { kick: false, hats: false };
   /** Paso y patrón que están sonando; (-1, -1) al detenerse. */
   onStep: (i: number, pi: number) => void = () => {};
+
+  get bpm(): number {
+    return this.tempo;
+  }
+
+  /** Sonando, reescala lo que falta del paso en curso: la posición dentro del paso se conserva. */
+  set bpm(bpm: number) {
+    if (this.ctx && this.playing && bpm !== this.tempo) {
+      // Si el último paso agendado todavía no empezó, su comienzo no se mueve.
+      const from = Math.max(this.ctx.currentTime, this.lastTime);
+      if (this.nextTime > from) this.rescale(from, this.tempo / bpm);
+    }
+    this.tempo = bpm;
+  }
+
+  /** Escala por `ratio` lo que va de `from` al paso siguiente, sin que el reataque pise el cierre del gate. */
+  private rescale(from: number, ratio: number): void {
+    const scaled = (t: number) => from + (t - from) * ratio;
+    let next = scaled(this.nextTime);
+    const close = this.gateClose;
+    if (close && close.at > from) {
+      // El cierre todavía no empezó: se mueve junto con el paso.
+      const earliest = Math.max(from, this.lastTime + MIN_OPEN_S);
+      next = Math.max(next, earliest + GATE_GAP_S);
+      const at = Math.min(Math.max(scaled(close.at), earliest), next - GATE_GAP_S);
+      this.closeGate(at, releaseBefore(next - at), close.at);
+    } else if (close) {
+      // Ya está cerrando: el paso siguiente espera a que termine el release.
+      next = Math.max(next, close.at + 4 * close.release);
+    }
+    this.nextTime = next;
+  }
+
+  /** Agenda el cierre del gate; con `replaced`, antes borra el que estaba agendado desde ese instante. */
+  private closeGate(at: number, release: number, replaced?: number): void {
+    for (const param of [this.vca.gain, this.accentEnv.offset]) {
+      if (replaced !== undefined) param.cancelScheduledValues(replaced);
+      param.setTargetAtTime(0, at, release);
+    }
+    this.gateClose = { at, release };
+  }
 
   /** Con la cadena activa, deja un patrón en cola: entra al terminar el loop y la cadena sigue desde ahí. */
   cue(pi: number | null): void {
@@ -384,13 +445,15 @@ export class AcidSynth {
     const next = nextPosition(this.patterns, pi, i, cue());
     if (next.i === 0) this.cued = null;
     this.position = next;
-    return { pi, i, step: pattern.steps[i]!, dur: stepDuration(this.bpm, pattern.triplet) };
+    const swing = pairSwing(this.swing, i, pattern.length);
+    return { pi, i, step: pattern.steps[i]!, dur: stepLength(this.bpm, pattern.triplet, swing, i) };
   }
 
   private tick(): void {
     const ctx = this.ctx;
     if (!ctx || !this.patterns.length) return;
-    const late = () => stepDuration(this.bpm, this.patterns[this.position.pi]!.triplet);
+    // Atraso tolerado: un paso sin swing.
+    const late = () => stepLength(this.bpm, this.patterns[this.position.pi]!.triplet, 0, 0);
     if (this.nextTime < ctx.currentTime - late()) {
       // Al volver de una pestaña suspendida, saltar ataques vencidos sin dispararlos de golpe.
       // Se recorren uno por uno: cada patrón de la cadena puede tener otro largo y otra duración de paso.
@@ -400,6 +463,7 @@ export class AcidSynth {
     while (this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
       const { pi, i, step, dur } = this.advance();
       const at = Math.max(this.nextTime, ctx.currentTime);
+      this.lastTime = at;
       // El paso que sigue puede ser el primero de otro patrón: slide y tie cruzan el cambio.
       this.schedule(step, this.patterns[this.position.pi]!.steps[this.position.i]!, at, dur);
       if (this.rhythm.kick && i % 4 === 0) this.scheduleDrum(ctx, "kick", at);
@@ -423,6 +487,7 @@ export class AcidSynth {
   private schedule(step: Step, next: Step, t: number, dur: number): void {
     const g = this.vca.gain;
     const accent = this.accentEnv.offset;
+    this.gateClose = null;
 
     if (step.gate === "off") {
       g.setTargetAtTime(0, t, 0.005);
@@ -441,7 +506,7 @@ export class AcidSynth {
         for (const [param, peak] of [[g, 0.55], [accent, Number(step.accent)]] as const) {
           param.cancelScheduledValues(t);
           param.setValueAtTime(0, t);
-          param.linearRampToValueAtTime(peak, t + 0.004);
+          param.linearRampToValueAtTime(peak, t + ATTACK_S);
         }
         const { decay } = noteEnvelope(this.tone, step.accent);
         for (const [param, peak] of [[this.filterEnv.offset, 1], [this.filterAccentEnv.offset, Number(step.accent)]] as const) {
@@ -452,11 +517,11 @@ export class AcidSynth {
       }
       this.slideFromPrev = step.slide && next.gate !== "off";
     }
-    // Tie y slide sostienen el gate; si no, se cierra a mitad del paso.
+    // Tie y slide sostienen el gate; si no, se cierra según la duración elegida.
     const held = next.gate === "tie" || (this.slideFromPrev && next.gate === "on");
     if (!held) {
-      g.setTargetAtTime(0, t + dur * 0.55, 0.01);
-      accent.setTargetAtTime(0, t + dur * 0.55, 0.01);
+      const open = Math.min(Math.max(dur * this.gate, MIN_OPEN_S), dur - GATE_GAP_S);
+      this.closeGate(t + open, releaseBefore(dur - open));
     }
   }
 }

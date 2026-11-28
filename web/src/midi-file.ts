@@ -1,7 +1,7 @@
 // Export a Standard MIDI File (.mid): formato 0, una pista, canal 1.
 
 import { clonePattern, resolveTies, type Pattern, type Step } from "./domain";
-import { midiOf } from "./synth";
+import { midiOf, pairSwing } from "./synth";
 
 const PPQ = 96;
 /** Un paso es una semicorchea; con tresillo, una corchea de tresillo. */
@@ -31,25 +31,32 @@ interface Note {
  * del loop: como en el archivo no hay nada sonando de ese patrón, dispara la nota (sin acento, igual que
  * al rotarlo) y hereda su slide.
  */
-function slotsOf(pattern: Pattern, at: number): Slot[] {
+function slotsOf(pattern: Pattern, at: number, swing: number): Slot[] {
   const steps = clonePattern(pattern).steps.slice(0, pattern.length);
   const wrapped = [...steps].reverse().find((s) => s.gate !== "tie");
   const slide = wrapped?.slide ?? false;
   resolveTies(steps);
   const first = steps[0]!;
   if (first.gate === "tie") Object.assign(first, { accent: false, slide });
-  const ticks = pattern.triplet ? TRIPLET_TICKS : STEP_TICKS;
-  return steps.map((step, i) => ({ at: at + i * ticks, ticks, step }));
+  const base = pattern.triplet ? TRIPLET_TICKS : STEP_TICKS;
+  let next = at;
+  return steps.map((step, i) => {
+    // En ticks enteros: el impar toma lo que deja el par, así cada pareja sigue durando dos pasos.
+    const long = Math.round(base * (1 + pairSwing(swing, i, steps.length)));
+    const slot = { at: next, ticks: i % 2 ? 2 * base - long : long, step };
+    next += slot.ticks;
+    return slot;
+  });
 }
 
 /** Convierte los patrones, uno detrás del otro, en notas con tiempos en ticks. */
-function notesOf(patterns: readonly Pattern[]): { notes: Note[]; end: number } {
+function notesOf(patterns: readonly Pattern[], swing: number): { notes: Note[]; end: number } {
   const notes: Note[] = [];
   let end = 0;
   let sounding: Note | null = null;
   let opening: Step | undefined;
   for (const pattern of patterns) {
-    const slots = slotsOf(pattern, end);
+    const slots = slotsOf(pattern, end, swing);
     opening ??= slots[0]!.step;
     for (const [i, { at, ticks, step }] of slots.entries()) {
       end = at + ticks;
@@ -96,8 +103,8 @@ const chunk = (id: string, data: number[]) =>
   [...Array.from(id, (c) => c.charCodeAt(0)), ...bigEndian(data.length, 4), ...data];
 
 /** Un patrón, o varios seguidos en la misma pista (el banco A→D). */
-export function encodeSmf(patterns: Pattern | readonly Pattern[], bpm: number): Uint8Array<ArrayBuffer> {
-  const { notes, end } = notesOf("steps" in patterns ? [patterns] : patterns);
+export function encodeSmf(patterns: Pattern | readonly Pattern[], bpm: number, swing = 0): Uint8Array<ArrayBuffer> {
+  const { notes, end } = notesOf("steps" in patterns ? [patterns] : patterns, swing);
   const events = [
     ...notes.map((n) => ({ tick: n.on, order: 1, data: [0x90, n.pitch, n.velocity] })),
     ...notes.map((n) => ({ tick: n.off, order: 0, data: [0x80, n.pitch, 0] })),

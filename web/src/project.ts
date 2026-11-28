@@ -25,6 +25,33 @@ export const DEFAULT_TONE: Tone = {
   waveform: "saw", driveEnabled: false,
 };
 
+/** Swing y duración del gate: ajustes de escucha (y el swing, del .mid). No viajan en .seq ni SysEx. */
+export const GROOVE_CONTROLS = {
+  swing: { label: "Swing", min: 0, max: 0.75, step: 0.05, initial: 0 },
+  gate: { label: "Gate", min: 0.1, max: 1, step: 0.05, initial: 0.55 },
+};
+export type GrooveKey = keyof typeof GROOVE_CONTROLS;
+
+export const BPM_RANGE = { min: 80, max: 160 };
+/** Intervalos que promedia el tap tempo. */
+const TAP_INTERVALS = 4;
+/** Pausa a partir de la cual un toque empieza una cuenta nueva. */
+const TAP_RESET_MS = 2000;
+
+/** Suma un toque (en ms) a la cuenta y conserva los que entran en el promedio. */
+export function addTap(taps: readonly number[], now: number): number[] {
+  const last = taps.at(-1);
+  if (last === undefined || now - last > TAP_RESET_MS) return [now];
+  return [...taps, now].slice(-(TAP_INTERVALS + 1));
+}
+
+/** Tempo que marcan los toques, dentro del rango válido; null si todavía hay uno solo. */
+export function tapBpm(taps: readonly number[]): number | null {
+  if (taps.length < 2) return null;
+  const interval = (taps.at(-1)! - taps[0]!) / (taps.length - 1);
+  return Math.min(BPM_RANGE.max, Math.max(BPM_RANGE.min, Math.round(60_000 / interval)));
+}
+
 export interface Project {
   format: "acidlab-303";
   version: 1;
@@ -32,6 +59,8 @@ export interface Project {
   bank: Bank;
   generator: GenerateOptions;
   bpm: number;
+  swing: number;
+  gate: number;
   tone: Tone;
 }
 
@@ -41,7 +70,10 @@ export function newId(): string {
 }
 
 export function createProject(generator = DEFAULT_GENERATOR, bpm = 128, bank = generate(generator)): Project {
-  return { format: "acidlab-303", version: 1, id: newId(), bank, generator, bpm, tone: { ...DEFAULT_TONE } };
+  return {
+    format: "acidlab-303", version: 1, id: newId(), bank, generator, bpm,
+    swing: GROOVE_CONTROLS.swing.initial, gate: GROOVE_CONTROLS.gate.initial, tone: { ...DEFAULT_TONE },
+  };
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -100,10 +132,16 @@ export function parseProjectText(text: string, legacyGenerator = DEFAULT_GENERAT
     const { min, max } = TONE_CONTROLS[key];
     tone[key] = numberIn(storedTone[key], min, max, TONE_CONTROLS[key].label);
   }
+  // Swing y Gate también son posteriores al formato v1.
+  const groove = (key: GrooveKey) => {
+    const { label, min, max, initial } = GROOVE_CONTROLS[key];
+    return raw[key] === undefined ? initial : numberIn(raw[key], min, max, label);
+  };
   // Mantener el orden canónico de los campos al serializar y comparar revisiones.
   const project: Project = {
     format: "acidlab-303", version: 1, id: raw.id, bank: parseBank(raw.bank),
-    generator: parseGenerator(raw.generator), bpm: numberIn(raw.bpm, 80, 160, "BPM"), tone,
+    generator: parseGenerator(raw.generator), bpm: numberIn(raw.bpm, BPM_RANGE.min, BPM_RANGE.max, "BPM"),
+    swing: groove("swing"), gate: groove("gate"), tone,
   };
   return { project, migrated: false };
 }
