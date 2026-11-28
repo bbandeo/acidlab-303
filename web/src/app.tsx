@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BankError, cloneBank, NOTES, PATTERN_KEYS, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
+import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
 import { deliver, download, importFile, jsonFile, seqFiles, type Imported } from "./io";
 import { MidiPanel } from "./midi-panel";
@@ -46,7 +46,7 @@ function loadTheme(): PanelTheme {
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
-type Screen = "root" | "themes" | "gen" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
+type Screen = "root" | "themes" | "gen" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
@@ -74,6 +74,18 @@ const tapStep = (s: Step): Step => s.gate === "off" ? { ...s, gate: "on" } : wit
 const LONG_PRESS_MS = 420;
 const DRAG_SLOP = 10;
 const PX_PER_SEMITONE = 14;
+
+const ROTATIONS = [
+  { label: "Rotar a la izquierda", sub: "Adelanta un paso, dentro del largo", by: -1 },
+  { label: "Rotar a la derecha", sub: "Atrasa un paso, dentro del largo", by: 1 },
+];
+const TRANSPOSITIONS = [
+  { label: "Subir un semitono", semis: 1 }, { label: "Bajar un semitono", semis: -1 },
+  { label: "Subir una octava", semis: 12 }, { label: "Bajar una octava", semis: -12 },
+];
+/** Una marca por paso, para ver en el menú el efecto de rotar y transponer. */
+const stepMark = (s: Step) => s.gate === "off" ? "·" : s.gate === "tie" ? "—"
+  : `${s.note}${s.octave > 0 ? "+" : s.octave < 0 ? "−" : ""}`;
 
 const sounding = (s: Step): Step["gate"] => s.gate === "off" ? "on" : s.gate;
 /** Barra que aparece al mantener un paso. */
@@ -245,6 +257,20 @@ export function App() {
 
   function setStep(index: number, value: Step) {
     updateBank((b) => { b.patterns[key].steps[index] = value; }, `edición del paso ${index + 1}`);
+  }
+
+  /** Operación sobre el patrón visible: entra al historial y suelta el paso seleccionado. */
+  function changePattern(change: (p: Pattern) => Pattern, label: string) {
+    updateBank((b) => { b.patterns[key] = change(b.patterns[key]); }, label);
+    setSel(null);
+  }
+
+  function copyPattern(to: PatternKey) {
+    updateBank((b) => { b.patterns[to] = clonePattern(b.patterns[key]); }, `copia del patrón ${key} en ${to}`);
+    setKey(to);
+    setSel(null);
+    setScreen(null);
+    info(`COPY ${key} → ${to}`);
   }
 
   function editSel(change: (s: Step) => Step) {
@@ -532,7 +558,7 @@ export function App() {
   function renderMenu() {
     if (!screen) return null;
     const titles: Record<Screen, string> = {
-      root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
+      root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
       import: "IMPORTAR .SEQ", pending: "SIN GUARDAR", about: "ACERCA DE",
       samples: "EJEMPLOS", guides: "GUÍAS",
     };
@@ -540,6 +566,7 @@ export function App() {
       <MenuShell title={titles[screen]} footer={bank.name} onBack={backMenu} onClose={closeMenu}>
         {screen === "root" && <div class="m-sections"><div class="m-list">
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
+          <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
           <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
@@ -602,6 +629,30 @@ export function App() {
           <MenuNote>Tocá un valor para cambiarlo (SEMILLA sortea una nueva). Generar reemplaza los patrones A–D; se puede deshacer.</MenuNote>
           <div class="m-spacer" />
           <PrimaryButton onClick={() => doGenerate()}>GENERAR</PrimaryButton>
+        </div>}
+
+        {screen === "pattern" && <div class="m-sections">
+          <MenuNote>{stored.steps.slice(0, stored.length).map(stepMark).join("  ")}</MenuNote>
+          <div class="m-file-group"><h2 class="m-group-title">Rotar</h2><div class="m-list">
+            {ROTATIONS.map(({ label, sub, by }) => <ActionRow key={by} label={label} sub={sub}
+              onClick={() => changePattern((p) => rotatePattern(p, by), `rotación del patrón ${key}`)} />)}
+          </div></div>
+          <div class="m-file-group"><h2 class="m-group-title">Transponer</h2><div class="m-list">
+            {TRANSPOSITIONS.map(({ label, semis }) => {
+              const fits = transposePattern(stored, semis) !== null;
+              return <ActionRow key={semis} label={label} sub={fits ? "Todas las notas del patrón" : "Alguna nota se va de las octavas −1 a +1"} disabled={!fits}
+                onClick={() => changePattern((p) => transposePattern(p, semis) ?? p, `transposición del patrón ${key}`)} />;
+            })}
+          </div></div>
+          <div class="m-file-group"><h2 class="m-group-title">Copiar y limpiar</h2><div class="m-list">
+            {PATTERN_KEYS.filter((k) => k !== key).map((k) => <ActionRow key={k} label={`Copiar en ${k}`} sub={`Reemplaza el patrón ${k}`} onClick={() => copyPattern(k)} />)}
+            <ActionRow label={`Limpiar ${key}`} sub="Todos los pasos en silencio" onClick={() => {
+              changePattern(clearPattern, `limpieza del patrón ${key}`);
+              setScreen(null);
+              info(`CLEAR ${key}`);
+            }} />
+          </div></div>
+          <MenuNote>Todas las operaciones se pueden deshacer.</MenuNote>
         </div>}
 
         {screen === "file" && <div class="m-sections">

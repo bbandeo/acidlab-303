@@ -36,10 +36,10 @@ Archivos: `web/src/project.ts`, `web/src/synth.ts`, `web/src/app.tsx`.
 
 ## Feature 3: operaciones de patrón (F06). Esfuerzo S
 Archivos: `web/src/domain.ts` (funciones puras), `web/src/app.tsx` (menú).
-- [ ] **3.1** `rotatePattern(p, n)` circular dentro de `p.length`. Después aplica la normalización: el primer paso activo no puede ser `tie`, y `tie` copia la nota del último `on`. Para eso se exporta `normalize` de `generator.ts` o se mueve a `domain.ts`.
-- [ ] **3.2** `transposePattern(p, semis)`, que lleva la octava si se pasa del rango. Si una nota queda fuera de −1..1, se rechaza la operación.
-- [ ] **3.3** Copiar entre slots y limpiar. Revisar primero si "Reemplaza el patrón {destination}" (`app.tsx:597`) ya lo cubre.
-- [ ] **3.4** Cada operación pasa por `commit(...)` con etiqueta para que se pueda deshacer. Tests en `tests/domain.test.ts`.
+- [x] **3.1** `rotatePattern(p, n)` circular dentro de `p.length`. Después aplica la normalización: el primer paso activo no puede ser `tie`, y `tie` copia la nota del último `on`. Para eso se exporta `normalize` de `generator.ts` o se mueve a `domain.ts`.
+- [x] **3.2** `transposePattern(p, semis)`, que lleva la octava si se pasa del rango. Si una nota queda fuera de −1..1, se rechaza la operación.
+- [x] **3.3** Copiar entre slots y limpiar. Revisar primero si "Reemplaza el patrón {destination}" (`app.tsx:597`) ya lo cubre.
+- [x] **3.4** Cada operación pasa por `commit(...)` con etiqueta para que se pueda deshacer. Tests en `tests/domain.test.ts`.
 
 ## Feature 4: exportar MIDI `.mid` (F11). Esfuerzo S
 Archivo nuevo: `web/src/midi-file.ts`. Integración en el menú de exportación de `app.tsx`, con `deliver()` de `web/src/io.ts`.

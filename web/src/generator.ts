@@ -12,6 +12,7 @@ import {
   type PatternKey,
   type Step,
   clonePattern,
+  normalize,
 } from "./domain";
 
 export const SCALES = {
@@ -109,27 +110,6 @@ function transpose(tonic: Note, semis: number): Note {
 
 function activeCount(p: Pattern): number {
   return p.steps.filter((s) => s.gate !== "off").length;
-}
-
-/**
- * Forma canónica, igual a la que produce decodeSeq: accent/slide solo en `on`,
- * `tie` lleva la nota del último `on`, `off` es C octava 0 (la nota de off/tie se ignora en el equipo).
- */
-function normalize(p: Pattern): Pattern {
-  // Un tie sin nota previa no tiene sentido musical: el primer paso activo siempre dispara.
-  const first = p.steps.find((s) => s.gate !== "off");
-  if (first && first.gate === "tie") first.gate = "on";
-  let last: [Note, Octave] = ["C", 0];
-  for (const s of p.steps) {
-    if (s.gate === "on") {
-      last = [s.note, s.octave];
-      continue;
-    }
-    s.accent = false;
-    s.slide = false;
-    [s.note, s.octave] = s.gate === "tie" ? last : ["C", 0];
-  }
-  return p;
 }
 
 function randomOctave(r: Rand, st: StyleProfile): Octave {

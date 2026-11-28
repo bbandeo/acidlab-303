@@ -234,3 +234,83 @@ export function cloneBank(b: Bank): Bank {
 export function semitone(note: Note): number {
   return NOTES.indexOf(note);
 }
+
+/**
+ * Forma canónica, igual a la que produce decodeSeq: accent/slide solo en `on`,
+ * `tie` lleva la nota del último `on`, `off` es C octava 0 (la nota de off/tie se ignora en el equipo).
+ * Modifica los pasos del patrón recibido y lo devuelve.
+ */
+export function normalize(p: Pattern): Pattern {
+  // Un tie sin nota previa no tiene sentido musical: el primer paso activo siempre dispara.
+  const first = p.steps.find((s) => s.gate !== "off");
+  if (first && first.gate === "tie") first.gate = "on";
+  let last: [Note, Octave] = ["C", 0];
+  for (const s of p.steps) {
+    if (s.gate === "on") {
+      last = [s.note, s.octave];
+      continue;
+    }
+    s.accent = false;
+    s.slide = false;
+    [s.note, s.octave] = s.gate === "tie" ? last : ["C", 0];
+  }
+  return p;
+}
+
+/**
+ * Escribe en cada `tie` lo que suena en el loop, sin cambiarle el gate: la nota del `on` que prolonga,
+ * buscándolo en círculo (un `tie` inicial prolonga el final). Si antes hay un silencio, el `tie` no suena
+ * y pasa a `off`. Modifica los pasos recibidos.
+ */
+function resolveTies(steps: Step[]): void {
+  // El último paso que no es `tie` es el que llega al principio al dar la vuelta.
+  let source = [...steps].reverse().find((s) => s.gate !== "tie");
+  for (const s of steps) {
+    if (s.gate !== "tie") source = s;
+    else if (source?.gate === "on") [s.note, s.octave] = [source.note, source.octave];
+    else s.gate = "off";
+  }
+}
+
+/**
+ * Rota en círculo los pasos dentro del largo (`n` > 0 atrasa, `n` < 0 adelanta) y normaliza.
+ * Los pasos fuera del largo no cambian.
+ */
+export function rotatePattern(p: Pattern, n: number): Pattern {
+  const out = clonePattern(p);
+  const { length } = out;
+  const head = out.steps.slice(0, length);
+  // Antes de rotar: así un `tie` que quede primero dispara la nota que venía prolongando.
+  resolveTies(head);
+  const shift = ((n % length) + length) % length;
+  const rotated = [...head.slice(length - shift), ...head.slice(0, length - shift)];
+  normalize({ ...out, steps: rotated });
+  out.steps.splice(0, length, ...rotated);
+  return out;
+}
+
+/**
+ * Transpone en semitonos los 16 pasos, cambiando de octava cuando hace falta. Devuelve `null` si la nota
+ * de algún paso `on` queda fuera de las octavas −1..1: la operación se rechaza entera.
+ * La nota guardada en un `tie` no suena: acompaña si entra en el rango y, si no, queda como está.
+ */
+export function transposePattern(p: Pattern, semis: number): Pattern | null {
+  const out = clonePattern(p);
+  for (const s of out.steps) {
+    if (s.gate === "off") continue;
+    const total = s.octave * 12 + semitone(s.note) + semis;
+    const octave = Math.floor(total / 12);
+    if (!(OCTAVES as readonly number[]).includes(octave)) {
+      if (s.gate === "tie") continue;
+      return null;
+    }
+    s.octave = octave as Octave;
+    s.note = NOTES[total - octave * 12]!;
+  }
+  return out;
+}
+
+/** Todos los pasos en silencio; conserva el largo y el tresillo. */
+export function clearPattern(p: Pattern): Pattern {
+  return { ...p, steps: p.steps.map(() => ({ ...defaultStep(), gate: "off" })) };
+}
