@@ -1,5 +1,6 @@
 // Preview Web Audio estilo 303: saw o cuadrada → paso-altos → lowpass resonante → paso-altos → VCA → saturación.
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
+// El render a archivo usa el mismo grafo y el mismo agendado sobre un OfflineAudioContext.
 
 import { semitone, type Pattern, type Step } from "./domain";
 
@@ -30,11 +31,19 @@ const RELEASE_S = 0.01;
 const releaseBefore = (gap: number) => Math.min(RELEASE_S, gap / 4);
 /** Margen mínimo entre el cierre del gate y el paso que sigue: con Gate al máximo, el reataque no chasquea. */
 const GATE_GAP_S = 0.008;
+/** Frecuencia de muestreo del render a archivo. */
+const RENDER_RATE = 44100;
+/** Cola del render después del último paso: entran el release del gate y el bombo, que dura 0,34 s. */
+export const RENDER_TAIL_S = 0.5;
 
 /** Duración del paso `i`: con swing, el par se alarga lo mismo que se acorta el impar que le sigue. */
 export function stepLength(bpm: number, triplet: boolean, swing: number, i: number): number {
   return 60 / bpm / (triplet ? 3 : 4) * (i % 2 ? 1 - swing : 1 + swing);
 }
+
+/** Duración de `loops` vueltas de los patrones en fila. El swing no la cambia: se compensa de a pares. */
+export const loopsDuration = (patterns: readonly Pattern[], bpm: number, loops: number) =>
+  loops * patterns.reduce((total, p) => total + p.length * stepLength(bpm, p.triplet, 0, 0), 0);
 
 /** Swing que le toca al paso `i`: el que queda sin pareja al final de un LEN impar va derecho y no corre el tempo. */
 export const pairSwing = (swing: number, i: number, length: number) => (i | 1) < length ? swing : 0;
@@ -218,10 +227,9 @@ export class AcidSynth {
   }
 
   private applyTone(previous?: Tone): void {
-    const now = this.ctx!.currentTime;
     const set = (param: AudioParam, value: number, oldValue?: number) => {
       if (!previous) param.value = value;
-      else if (value !== oldValue) param.setTargetAtTime(value, now, 0.015);
+      else if (value !== oldValue) param.setTargetAtTime(value, this.ctx!.currentTime, 0.015);
     };
     this.osc.type = this.tone.waveform === "square" ? "square" : "sawtooth";
     set(this.filter.frequency, this.tone.cutoff, previous?.cutoff);
@@ -245,6 +253,13 @@ export class AcidSynth {
   private ensure(): AudioContext {
     if (this.ctx) return this.ctx;
     const ctx = new AudioContext();
+    this.buildGraph(ctx);
+    this.ctx = ctx;
+    return ctx;
+  }
+
+  /** Arma la voz sobre `ctx`, en vivo u offline, con el timbre y el volumen vigentes. */
+  private buildGraph(ctx: BaseAudioContext): void {
     this.osc = ctx.createOscillator();
     this.filter = ctx.createBiquadFilter();
     this.filter.type = "lowpass";
@@ -315,10 +330,8 @@ export class AcidSynth {
     out.connect(this.dry).connect(this.master);
     out.connect(this.driveInput).connect(shaper).connect(this.driveLevel).connect(this.wet).connect(this.master);
     this.master.connect(ctx.destination);
-    this.ctx = ctx;
     this.applyTone();
     this.osc.start();
-    return ctx;
   }
 
   get scope(): AnalyserNode | undefined {
@@ -331,7 +344,7 @@ export class AcidSynth {
     return this.analyser;
   }
 
-  private scheduleDrum(ctx: AudioContext, kind: "kick" | "hats", at: number): void {
+  private scheduleDrum(ctx: BaseAudioContext, kind: "kick" | "hats", at: number): void {
     const envelope = ctx.createGain();
     envelope.connect(this.master);
     const end = at + (kind === "kick" ? 0.34 : 0.07);
@@ -461,13 +474,8 @@ export class AcidSynth {
       this.slideFromPrev = false;
     }
     while (this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
-      const { pi, i, step, dur } = this.advance();
       const at = Math.max(this.nextTime, ctx.currentTime);
-      this.lastTime = at;
-      // El paso que sigue puede ser el primero de otro patrón: slide y tie cruzan el cambio.
-      this.schedule(step, this.patterns[this.position.pi]!.steps[this.position.i]!, at, dur);
-      if (this.rhythm.kick && i % 4 === 0) this.scheduleDrum(ctx, "kick", at);
-      if (this.rhythm.hats && i % 4 === 2) this.scheduleDrum(ctx, "hats", at);
+      const { pi, i, dur } = this.playNext(ctx, at);
       const indicate = () => {
         this.stepTimers.delete(timer);
         if (ctx.currentTime < at) {
@@ -482,6 +490,38 @@ export class AcidSynth {
       this.stepTimers.add(timer);
       this.nextTime += dur;
     }
+  }
+
+  /** Agenda en `at` el paso que toca, con su ritmo: lo comparten la reproducción en vivo y el render. */
+  private playNext(ctx: BaseAudioContext, at: number) {
+    const { pi, i, step, dur } = this.advance();
+    this.lastTime = at;
+    // El paso que sigue puede ser el primero de otro patrón: slide y tie cruzan el cambio.
+    this.schedule(step, this.patterns[this.position.pi]!.steps[this.position.i]!, at, dur);
+    if (this.rhythm.kick && i % 4 === 0) this.scheduleDrum(ctx, "kick", at);
+    if (this.rhythm.hats && i % 4 === 2) this.scheduleDrum(ctx, "hats", at);
+    return { pi, i, dur };
+  }
+
+  /**
+   * Genera el audio de `loops` vueltas de `patterns`, en fila, con el Swing, el Gate, el volumen y el
+   * ritmo de la escucha. Usa un sinte aparte: no toca la reproducción en curso.
+   */
+  renderOffline(patterns: readonly Pattern[], bpm: number, tone: Tone, loops: number): Promise<AudioBuffer> {
+    const take = new AcidSynth();
+    Object.assign(take, { patterns, chain: true, swing: this.swing, gate: this.gate, rhythm: this.rhythm });
+    take.bpm = bpm;
+    take.setTone(tone);
+    take.setVolume(this.volume);
+    const frames = Math.ceil((loopsDuration(patterns, bpm, loops) + RENDER_TAIL_S) * RENDER_RATE);
+    const ctx = new OfflineAudioContext(1, frames, RENDER_RATE);
+    take.buildGraph(ctx);
+    const steps = loops * patterns.reduce((total, p) => total + p.length, 0);
+    let at = 0;
+    for (let n = 0; n < steps; n++) at += take.playNext(ctx, at).dur;
+    // Un tie o un slide hacia la vuelta que ya no viene dejaría la nota abierta durante la cola.
+    if (!take.gateClose) take.closeGate(at, RELEASE_S);
+    return ctx.startRendering();
   }
 
   private schedule(step: Step, next: Step, t: number, dur: number): void {

@@ -70,9 +70,9 @@ Archivos: `web/src/synth.ts`, `web/src/project.ts`, `web/src/app.tsx`.
 
 ## Feature 7: exportar WAV en el navegador. Esfuerzo S–M (depende de 1, 2 y 5)
 Archivos: `web/src/synth.ts` (refactor), `web/src/wav.ts` (nuevo).
-- [ ] **7.1** Separar la construcción del grafo de `ensure()` en `buildGraph(ctx: BaseAudioContext)`, para usarla también con un `OfflineAudioContext`.
-- [ ] **7.2** `renderOffline(patterns, bpm, tone, loops)`: llama a `schedule()` en un bucle con tiempos absolutos (sin `setInterval`) y termina con `startRendering()`.
-- [ ] **7.3** `encodeWav(AudioBuffer) → Blob` PCM de 16 bits, con test de cabecera. Opción en el menú de exportación.
+- [x] **7.1** Separar la construcción del grafo de `ensure()` en `buildGraph(ctx: BaseAudioContext)`, para usarla también con un `OfflineAudioContext`.
+- [x] **7.2** `renderOffline(patterns, bpm, tone, loops)`: llama a `schedule()` en un bucle con tiempos absolutos (sin `setInterval`) y termina con `startRendering()`.
+- [x] **7.3** `encodeWav(AudioBuffer) → Blob` PCM de 16 bits, con test de cabecera. Opción en el menú de exportación.
 
 ## Feature 8: entrada MIDI CC desde controladores. Esfuerzo S
 Archivos: `web/src/midi.ts`, `web/src/midi-panel.tsx`.

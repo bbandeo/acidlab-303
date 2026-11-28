@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
-import { deliver, download, importFile, jsonFile, midiFile, seqFiles, type Imported } from "./io";
+import { deliver, download, importFile, jsonFile, midiFile, seqFiles, wavFile, type Imported } from "./io";
 import { MidiPanel } from "./midi-panel";
 import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, GROOVE_CONTROLS, parseGenerator, parseProjectText, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
@@ -10,7 +10,8 @@ import { MANUALS, SHEETS } from "./guides";
 import { ManualAsk } from "./manual-ask";
 import { SAMPLES } from "./samples";
 import { deleteBank, getPref, listBanks, setPref } from "./storage";
-import { AcidSynth } from "./synth";
+import { AcidSynth, loopsDuration, RENDER_TAIL_S } from "./synth";
+import { wavGain } from "./wav";
 import { useProject } from "./use-project";
 import { zipFiles } from "./zip";
 import { dragValue, sliderKey, THEMES, trackDrag } from "./panel/gesture";
@@ -63,6 +64,8 @@ const WAVE_LABELS: Record<Waveform, { text: string; name: string }> = {
   square: { text: "SQR", name: "Cuadrada" },
 };
 const VOLUME = { min: 0, max: 100, step: 1, unit: "%", initial: 70 };
+/** Vueltas que se pueden pedir al exportar a .wav. */
+const WAV_LOOPS = [1, 2, 4, 8] as const;
 
 // Notas de un paso como índice 0–35 (octava −1 a +1), para tocar y arrastrar semitonos.
 const noteIndex = (s: Step) => (s.octave + 1) * 12 + NOTES.indexOf(s.note);
@@ -127,6 +130,7 @@ export function App() {
   const model = getPanelTheme(themeId);
   const theme = model.finish;
   const [rhythm, setRhythm] = useState({ kick: false, hats: false });
+  const [wavLoops, setWavLoops] = useState<(typeof WAV_LOOPS)[number]>(2);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [screen, setScreen] = useState<Screen | null>(() => model.opensFile ? "file" : null);
   const [folder, setFolder] = useState<Folder>();
@@ -554,6 +558,34 @@ export function App() {
     }
   }
 
+  function wavLoopsStep(by: 1 | -1) {
+    setWavLoops((n) => WAV_LOOPS[(WAV_LOOPS.indexOf(n) + by + WAV_LOOPS.length) % WAV_LOOPS.length]!);
+  }
+
+  const wavPatterns = (only?: PatternKey) => (only ? [only] : PATTERN_KEYS).map((k) => bank.patterns[k]);
+  const wavSeconds = (only?: PatternKey) =>
+    Math.round(loopsDuration(wavPatterns(only), bpm, wavLoops) + RENDER_TAIL_S);
+
+  /** Sin `only` exporta el banco entero. */
+  async function exportWav(only?: PatternKey) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      info("Generando WAV…");
+      const audio = await synth.renderOffline(wavPatterns(only), bpm, current.tone, wavLoops);
+      const file = wavFile(bank, audio, only);
+      const gain = wavGain(audio);
+      // Redondeo hacia arriba: una baja mínima no se muestra como 0,0 dB.
+      const lowered = gain < 1 ? ` · −${(Math.ceil(-200 * Math.log10(gain)) / 10).toFixed(1).replace(".", ",")} dB sin recorte` : "";
+      const result = await deliver([file], file.name);
+      if (result !== "cancelled") info((result === "shared" ? `${lowered ? "WAV" : file.name} compartido` : "WAV ↓") + lowered);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function downloadZip() {
     try {
       download(await zipFiles(seqFiles(bank), `${bank.name}-patrones.zip`));
@@ -615,7 +647,7 @@ export function App() {
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
           <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
           <MenuItem label="TEMPO Y SWING" sub={`${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`} onClick={() => setScreen("groove")} />
-          <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq y .mid"} onClick={() => setScreen("file")} />
+          <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq, .mid y .wav"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
           <MenuItem label="MIDI" sub="Enviar patrón al TD-3 · experimental" onClick={() => setScreen("midi")} />
@@ -750,6 +782,13 @@ export function App() {
           <ActionRow label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · swing ${percent(swing)} · ${bank.name}-${key}.mid`} onClick={() => void exportMidi(key)} />
           <ActionRow label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · swing ${percent(swing)} · ${bank.name}.mid`} onClick={() => void exportMidi()} />
           </div></div>
+          <div class="m-file-group"><h2 class="m-group-title">Audio .wav</h2><div class="m-list">
+          <ValueRow label="VUELTAS" value={String(wavLoops)} onClick={() => wavLoopsStep(1)} onPrev={() => wavLoopsStep(-1)} />
+          <ActionRow label={`Exportar ${key} a .wav`} sub={`${wavSeconds(key)} s · ${bank.name}-${key}.wav`} disabled={busy} onClick={() => void exportWav(key)} />
+          <ActionRow label="Exportar A–D a .wav" sub={`A→B→C→D · ${wavSeconds()} s · ${bank.name}.wav`} disabled={busy} onClick={() => void exportWav()} />
+          </div>
+          <MenuNote>Suena como la escucha: timbre, tempo, swing, gate, volumen y, si están activos, bombo y hats. Si los picos se pasan, baja el nivel de todo el archivo para no recortar.</MenuNote>
+          </div>
           <div class="m-file-group"><h2 class="m-group-title">Banco</h2><div class="m-list">
           <ActionRow label="Descargar banco JSON" sub={`${bank.name}.json`} onClick={() => { download(jsonFile(bank)); info("JSON ↓"); }} />
           {legacy.length > 0 && <details class="m-details"><summary>Bancos locales anteriores</summary>

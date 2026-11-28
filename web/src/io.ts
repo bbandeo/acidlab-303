@@ -3,6 +3,7 @@
 import { decodeSeq, encodeSeq, seqFirmware } from "./codec";
 import { bankToJson, parseBankText, PATTERN_KEYS, type Bank, type Pattern, type PatternKey } from "./domain";
 import { encodeSmf } from "./midi-file";
+import { encodeWav, type PcmSource } from "./wav";
 
 export function seqFiles(bank: Bank): File[] {
   return PATTERN_KEYS.map(
@@ -21,6 +22,11 @@ export function jsonFile(bank: Bank): File {
 export function midiFile(bank: Bank, bpm: number, key?: PatternKey, swing = 0): File {
   const patterns = key ? bank.patterns[key] : PATTERN_KEYS.map((k) => bank.patterns[k]);
   return new File([encodeSmf(patterns, bpm, swing)], key ? `${bank.name}-${key}.mid` : `${bank.name}.mid`, { type: "audio/midi" });
+}
+
+/** El audio ya renderizado de un patrón, o sin `key` del banco entero. */
+export function wavFile(bank: Bank, audio: PcmSource, key?: PatternKey): File {
+  return new File([encodeWav(audio)], key ? `${bank.name}-${key}.wav` : `${bank.name}.wav`, { type: "audio/wav" });
 }
 
 export function download(file: File): void {
