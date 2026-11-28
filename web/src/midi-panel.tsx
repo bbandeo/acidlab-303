@@ -6,25 +6,33 @@ import { ActionRow, MenuNote, PrimaryButton, ValueRow } from "./panel/menu";
 interface Props {
   pattern: Pattern;
   patternKey: PatternKey;
+  /** El acceso y la entrada CC viven fuera del panel: siguen activos al cerrarlo. */
+  access: MIDIAccess | null;
+  onAccess: (access: MIDIAccess) => void;
+  ccInput: boolean;
+  onCcInput: (on: boolean) => void;
   onMessage: (t: string) => void;
   onError: (e: unknown) => void;
 }
 
-export function MidiPanel({ pattern, patternKey, onMessage, onError }: Props) {
-  const [outs, setOuts] = useState<MIDIOutput[]>([]);
-  const [outId, setOutId] = useState("");
+const preferred = (list: MIDIOutput[]) => (list.find((o) => /td-?3/i.test(o.name ?? "")) ?? list[0])?.id ?? "";
+
+export function MidiPanel({ pattern, patternKey, access, onAccess, ccInput, onCcInput, onMessage, onError }: Props) {
+  const [outs, setOuts] = useState<MIDIOutput[]>(() => access ? outputs(access) : []);
+  const [outId, setOutId] = useState(() => preferred(outs));
   const [group, setGroup] = useState(0);
   const [slot, setSlot] = useState(0);
   const [last, setLast] = useState("");
 
   async function connect() {
     try {
-      const access = await openMidi();
-      const list = outputs(access);
+      const granted = await openMidi();
+      onAccess(granted);
+      const list = outputs(granted);
       setOuts(list);
-      const td3 = list.find((o) => /td-?3/i.test(o.name ?? "")) ?? list[0];
-      setOutId(td3?.id ?? "");
-      onMessage(list.length ? `${list.length} salida(s) MIDI` : "No hay salidas MIDI (¿cable OTG conectado?)");
+      setOutId(preferred(list));
+      const found = list.length ? `${list.length} salida(s) MIDI` : "No hay salidas MIDI (¿cable OTG conectado?)";
+      onMessage(ccInput ? `${granted.inputs.size} entrada(s) · ${found}` : found);
     } catch (e) {
       onError(e);
     }
@@ -65,7 +73,13 @@ export function MidiPanel({ pattern, patternKey, onMessage, onError }: Props) {
             onClick={() => setGroup((group + 1) % 4)} onPrev={() => setGroup((group + 3) % 4)} />
           <ValueRow label="SLOT" value={String(slot + 1)} plain
             onClick={() => setSlot((slot + 1) % 16)} onPrev={() => setSlot((slot + 15) % 16)} />
+          <ValueRow label="ENTRADA CC" value={ccInput ? "SÍ" : "NO"} plain
+            onClick={() => onCcInput(!ccInput)} onPrev={() => onCcInput(!ccInput)} />
         </div>
+        {ccInput && <MenuNote>
+          {access ? "Escuchando el controlador, también con el menú cerrado." : "Tocá Conectar para escuchar el controlador."} CC
+          74 Cut off · 71 Reso · 72 Decay · 73 Env mod · 16 Accent · 5 Slide · 12 Tuning · 13 Drive · 7 Volume.
+        </MenuNote>}
         {last && <pre class="m-hex">{last}</pre>}
         <div class="m-spacer" />
         <PrimaryButton disabled={!current} onClick={send}>ENVIAR PATRÓN {patternKey}</PrimaryButton>

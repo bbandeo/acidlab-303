@@ -52,6 +52,14 @@ export function tapBpm(taps: readonly number[]): number | null {
   return Math.min(BPM_RANGE.max, Math.max(BPM_RANGE.min, Math.round(60_000 / interval)));
 }
 
+/** Timbre con un control cambiado; el mismo objeto si el valor ya era ese. */
+export function previewTone(tone: Tone, control: ToneKey, value: number): Tone {
+  if (tone[control] === value) return tone;
+  const next = { ...tone, [control]: value };
+  if (control === "accent") delete next.legacySlideAccent;
+  return next;
+}
+
 export interface Project {
   format: "acidlab-303";
   version: 1;
@@ -146,16 +154,26 @@ export function parseProjectText(text: string, legacyGenerator = DEFAULT_GENERAT
   return { project, migrated: false };
 }
 
-type Entry = { project: Project; label: string };
+type Entry = { project: Project; label: string; burst?: number };
 export type History = { current: Project; past: Entry[]; future: Entry[] };
 
 export function createHistory(current: Project): History {
   return { current, past: [], future: [] };
 }
 
-export function commitHistory(history: History, project: Project, label: string): History {
-  if (projectText(history.current) === projectText(project)) return history;
-  return { current: project, past: [...history.past.slice(-99), { project: history.current, label }], future: [] };
+/** Los cambios seguidos con la misma `burst` comparten una sola entrada para deshacer. */
+export function commitHistory(history: History, project: Project, label: string, burst?: number): History {
+  const text = projectText(project);
+  if (projectText(history.current) === text) return history;
+  const last = history.past.at(-1);
+  // Con algo para rehacer, hubo un deshacer en el medio: la entrada de arriba ya no se extiende.
+  if (burst !== undefined && last?.burst === burst && history.future.length === 0) {
+    // Si la ráfaga vuelve al punto de partida, no queda nada que deshacer.
+    if (projectText(last.project) === text) return { current: last.project, past: history.past.slice(0, -1), future: [] };
+    return { ...history, current: project };
+  }
+  const entry: Entry = { project: history.current, label, ...(burst === undefined ? {} : { burst }) };
+  return { current: project, past: [...history.past.slice(-99), entry], future: [] };
 }
 
 export function moveHistory(history: History, direction: "undo" | "redo"): History {

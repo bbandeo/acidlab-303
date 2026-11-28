@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
 import { deliver, download, importFile, jsonFile, midiFile, seqFiles, wavFile, type Imported } from "./io";
+import { CC_VOLUME, ccToTone, ccToVolume, listenControlChange, midiFlagEnabled, nextBurst, setMidiFlag, type Burst } from "./midi";
 import { MidiPanel } from "./midi-panel";
-import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, GROOVE_CONTROLS, parseGenerator, parseProjectText, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
+import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, GROOVE_CONTROLS, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
@@ -130,6 +131,11 @@ export function App() {
   const model = getPanelTheme(themeId);
   const theme = model.finish;
   const [rhythm, setRhythm] = useState({ kick: false, hats: false });
+  // Entrada MIDI: acá y no en el panel, para que los CC sigan llegando con el menú cerrado.
+  const [midiAccess, setMidiAccess] = useState<MIDIAccess | null>(null);
+  const [ccInput, setCcInput] = useState(midiFlagEnabled);
+  const ccBurst = useRef<Burst | null>(null);
+  const onControlChange = useRef<(cc: number, value: number) => void>(() => {});
   const [wavLoops, setWavLoops] = useState<(typeof WAV_LOOPS)[number]>(2);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [screen, setScreen] = useState<Screen | null>(() => model.opensFile ? "file" : null);
@@ -164,7 +170,7 @@ export function App() {
   }, [stored, stepGesture, lenDraft]);
   const tone = useMemo(() => {
     if (!toneGesture || current.tone[toneGesture.control] === toneGesture.value) return current.tone;
-    return previewTone(current, toneGesture.control, toneGesture.value);
+    return previewTone(current.tone, toneGesture.control, toneGesture.value);
   }, [current, toneGesture]);
   const shownBpm = bpmDraft ?? bpm;
   const shownVolume = volumeDraft ?? volume;
@@ -220,6 +226,11 @@ export function App() {
       window.removeEventListener("focus", refresh);
     };
   }, [screen, sessionId]);
+
+  useEffect(() => {
+    if (!midiAccess || !ccInput) return;
+    return listenControlChange(midiAccess, (cc, value) => onControlChange.current(cc, value));
+  }, [midiAccess, ccInput]);
 
   useEffect(() => {
     if (!msg || msg.error) return;
@@ -316,16 +327,29 @@ export function App() {
     if (sel !== null && step) setStep(sel, change(step));
   }
 
-  function previewTone(project: Project, control: ToneKey, value: number): Project["tone"] {
-    if (project.tone[control] === value) return project.tone;
-    const next = { ...project.tone, [control]: value };
-    if (control === "accent") delete next.legacySlideAccent;
-    return next;
-  }
-
   function changeTone(control: ToneKey, value: number) {
     setToneGesture(null);
-    commit((p) => ({ ...p, tone: previewTone(p, control, value) }), `cambio de ${TONE_CONTROLS[control].label.toLowerCase()}`);
+    commit((p) => ({ ...p, tone: previewTone(p.tone, control, value) }), `cambio de ${TONE_CONTROLS[control].label.toLowerCase()}`);
+  }
+
+  function changeVolume(value: number) {
+    setVolume(value);
+    setPref("volume", String(value));
+  }
+
+  // Cada CC entra enseguida al proyecto (guardar y abrir lo ven); la ráfaga entera se deshace de una vez.
+  onControlChange.current = (cc, value) => {
+    if (cc === CC_VOLUME) return changeVolume(ccToVolume(value));
+    ccBurst.current = nextBurst(ccBurst.current, cc, performance.now());
+    commit((p) => {
+      const next = ccToTone(cc, value, p.tone);
+      return next === p.tone ? p : { ...p, tone: next };
+    }, "cambio por MIDI", ccBurst.current?.id);
+  };
+
+  function changeCcInput(on: boolean) {
+    setCcInput(on);
+    setMidiFlag(on);
   }
 
   function audition(s: Step) {
@@ -650,7 +674,7 @@ export function App() {
           <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq, .mid y .wav"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
-          <MenuItem label="MIDI" sub="Enviar patrón al TD-3 · experimental" onClick={() => setScreen("midi")} />
+          <MenuItem label="MIDI" sub="Enviar al TD-3 y entrada CC · experimental" onClick={() => setScreen("midi")} />
           <MenuItem label="BORRADORES" sub={`${recoverableDrafts.length} recuperable${recoverableDrafts.length === 1 ? "" : "s"}`} onClick={() => setScreen("drafts")} />
         </div><div class="m-file-group">
           <h2 class="m-group-title">Panel</h2>
@@ -807,7 +831,8 @@ export function App() {
           </div></div>
         </div>}
 
-        {screen === "midi" && <MidiPanel pattern={pattern} patternKey={key} onMessage={info} onError={fail} />}
+        {screen === "midi" && <MidiPanel pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
+          ccInput={ccInput} onCcInput={changeCcInput} onMessage={info} onError={fail} />}
 
         {screen === "drafts" && <div class="m-fill">
           <div class="m-list">
@@ -908,7 +933,7 @@ export function App() {
           if (control === "volume") {
             return <Knob key={control} label={label} value={shownVolume} {...VOLUME}
               preview={setVolumeDraft} cancel={() => setVolumeDraft(null)}
-              commit={(v) => { setVolumeDraft(null); setVolume(v); setPref("volume", String(v)); }} />;
+              commit={(v) => { setVolumeDraft(null); changeVolume(v); }} />;
           }
           if (control === "waveform") {
             return <div class="knob wave" key={control} role="group" aria-label="Forma de onda">

@@ -76,9 +76,9 @@ Archivos: `web/src/synth.ts` (refactor), `web/src/wav.ts` (nuevo).
 
 ## Feature 8: entrada MIDI CC desde controladores. Esfuerzo S
 Archivos: `web/src/midi.ts`, `web/src/midi-panel.tsx`.
-- [ ] **8.1** `openMidi` ya pide acceso. Se suma la escucha de `inputs` y el mapa CC → `ToneKey`: 74 cutoff, 71 resonance, 72 decay, 73 envelope, 16 accent, 5 slide, 12 tuning, 13 drive. El volumen (CC 7) va a `setVolume`.
-- [ ] **8.2** Los mensajes CC pasan por `previewTone` y se guardan en el historial con debounce, para no generar un undo por cada mensaje.
-- [ ] **8.3** Función pura `ccToTone(cc, value, tone)` con tests. Queda detrás de la misma flag experimental de MIDI.
+- [x] **8.1** `openMidi` ya pide acceso. Se suma la escucha de `inputs` y el mapa CC → `ToneKey`: 74 cutoff, 71 resonance, 72 decay, 73 envelope, 16 accent, 5 slide, 12 tuning, 13 drive. El volumen (CC 7) va a `setVolume`.
+- [x] **8.2** Los mensajes CC pasan por `previewTone` y se guardan en el historial con debounce, para no generar un undo por cada mensaje.
+- [x] **8.3** Función pura `ccToTone(cc, value, tone)` con tests. Queda detrás de la misma flag experimental de MIDI.
 
 ## Feature 9: voz con AudioWorklet y escalera de diodos (F12, parte 2). Esfuerzo M–L (después de 1–7)
 Archivos nuevos: `web/src/dsp/ladder.ts`, `dsp/envelopes.ts`, `dsp/voice.ts` (TS puro), `web/src/worklet/voice-processor.ts`.

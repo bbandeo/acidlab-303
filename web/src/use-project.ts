@@ -10,6 +10,16 @@ interface Session {
   previous?: DraftRevision[];
 }
 
+/** Pausa sin cambios tras la cual se escribe el borrador. */
+export const DRAFT_DEBOUNCE_MS = 320;
+/** Tope de espera: con cambios sin pausa (un flujo de CC por MIDI) el borrador se escribe igual. */
+export const DRAFT_MAX_WAIT_MS = 2000;
+
+/** Espera hasta escribir el borrador; `since` es el momento del primer cambio todavía sin escribir. */
+export function draftDelay(since: number, now: number): number {
+  return Math.max(0, Math.min(DRAFT_DEBOUNCE_MS, since + DRAFT_MAX_WAIT_MS - now));
+}
+
 export function useProject(initial: () => Project) {
   const [history, setHistory] = useState(() => createHistory(initial()));
   const [session, setSession] = useState<Session>(() => ({
@@ -23,6 +33,7 @@ export function useProject(initial: () => Project) {
   const recoverable = durable?.session === session.id && projectText(durable.project) === serialized;
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const hadDraft = useRef(new Set<string>());
+  const unwritten = useRef<{ session: string; since: number } | null>(null);
 
   function persist(project: Project, origin: Session): Promise<unknown> {
     const draft: Draft = {
@@ -44,13 +55,19 @@ export function useProject(initial: () => Project) {
 
   useEffect(() => {
     if (dirty || hadDraft.current.has(session.id)) {
-      const timer = setTimeout(() => { void persist(current, session).catch(() => {}); }, 320);
+      const now = performance.now();
+      if (unwritten.current?.session !== session.id) unwritten.current = { session: session.id, since: now };
+      const timer = setTimeout(() => {
+        unwritten.current = null;
+        void persist(current, session).catch(() => {});
+      }, draftDelay(unwritten.current.since, now));
       return () => clearTimeout(timer);
     }
+    unwritten.current = null;
   }, [current, session, dirty]);
 
-  function commit(change: (project: Project) => Project, label: string) {
-    setHistory((value) => commitHistory(value, change(value.current), label));
+  function commit(change: (project: Project) => Project, label: string, burst?: number) {
+    setHistory((value) => commitHistory(value, change(value.current), label, burst));
   }
 
   function move(direction: "undo" | "redo") {
