@@ -19,13 +19,17 @@ let oscillators: number;
 let load: () => Promise<void>;
 let withWorklet: boolean;
 let order: string[];
+let delays: { delayTime: { value: number } }[];
+/** Tiempos a los que se mandó el delay ya armado. */
+let delayTimes: number[];
 
 const param = () => ({
   value: 0, setValueAtTime: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {},
   setTargetAtTime: () => {}, cancelScheduledValues: () => {},
 });
 const node = () => ({
-  gain: param(), frequency: param(), detune: param(), Q: param(), offset: param(),
+  gain: param(), frequency: param(), detune: param(), Q: param(), offset: param(), delayTime: param(),
+  threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(),
   connect: <T>(target: T) => target, disconnect: () => {}, start: () => {}, stop: () => {},
 });
 
@@ -37,6 +41,12 @@ class FakeContext {
   createGain = node;
   createBiquadFilter = node;
   createWaveShaper = node;
+  createDelay = () => {
+    const delay = { ...node(), delayTime: { ...param(), setTargetAtTime: (value: number) => { delayTimes.push(value); } } };
+    delays.push(delay);
+    return delay;
+  };
+  createDynamicsCompressor = node;
   createConstantSource = node;
   createOscillator = () => {
     oscillators++;
@@ -54,6 +64,8 @@ beforeEach(() => {
   posted = [];
   nodes = [];
   order = [];
+  delays = [];
+  delayTimes = [];
   oscillators = 0;
   withWorklet = true;
   load = () => Promise.resolve();
@@ -213,4 +225,35 @@ it("el render entrega timbre y notas al crear el nodo, antes de renderizar", asy
   expect(events(messages)[2]!.t).toBeCloseTo(2 * STEP);
   expect(posted).toEqual([]);
   expect(oscillators).toBe(0);
+});
+
+it.each([{ worklet: true }, { worklet: false }])("el delay sigue al tempo y al tiempo elegido, sonando o detenido (worklet $worklet)", async ({ worklet }) => {
+  withWorklet = worklet;
+  const synth = await playing(pattern({}));
+  expect(delays[0]!.delayTime.value).toBeCloseTo(0.375);
+  synth.bpm = 150;
+  expect(delayTimes.at(-1)).toBeCloseTo(0.3);
+  synth.stop();
+  synth.bpm = 100;
+  expect(delayTimes.at(-1)).toBeCloseTo(0.45);
+  synth.setTone({ ...DEFAULT_TONE, delayDivision: "1/4" });
+  expect(delayTimes.at(-1)).toBeCloseTo(0.6);
+  // Repetir el tempo o cambiar otra perilla no lo vuelve a mover.
+  const sent = delayTimes.length;
+  synth.bpm = 100;
+  synth.setTone({ ...DEFAULT_TONE, delayDivision: "1/4", cutoff: 900 });
+  expect(delayTimes).toHaveLength(sent);
+});
+
+it("descuenta del delay lo que el navegador suma en cada vuelta y lo repone a la salida", async () => {
+  const extra = 128 / 44100;
+  vi.spyOn(AcidSynth.prototype as unknown as { measureLoop(): Promise<void> }, "measureLoop")
+    .mockImplementation(async function (this: { loopExtra?: number }) { this.loopExtra = extra; });
+  const synth = await playing(pattern({}));
+  // La línea realimentada y, fuera del ciclo, la que alinea la salida.
+  expect(delays.map((d) => d.delayTime.value)).toEqual([expect.closeTo(0.375 - extra, 9), extra]);
+  synth.bpm = 150;
+  expect(delayTimes.at(-1)).toBeCloseTo(0.3 - extra, 9);
+  synth.setTone({ ...DEFAULT_TONE, delayDivision: "1/4" });
+  expect(delayTimes.at(-1)).toBeCloseTo(0.4 - extra, 9);
 });

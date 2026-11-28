@@ -130,3 +130,38 @@ it("limita el tap tempo a 80–160 y empieza de nuevo tras una pausa", () => {
   expect(tap([0, 500, 5000])).toBeNull();
   expect(tap([0, 500, 5000, 5400])).toBe(150);
 });
+
+const FX = ["delayEnabled", "delayMix", "delayFeedback", "delayDivision", "compEnabled"] as const;
+
+it("carga con los efectos apagados un proyecto o borrador guardado sin ellos", () => {
+  const project = createProject();
+  expect(project.tone).toMatchObject({ delayEnabled: false, compEnabled: false });
+  const stored = JSON.parse(projectText(project));
+  for (const key of FX) delete stored.tone[key];
+  const opened = parseProjectText(JSON.stringify(stored)).project;
+  expect(projectText(opened)).toBe(projectText(project));
+  const draft = upgradeDraft({ project: stored, baseline: JSON.stringify(stored), session: "s", updated: 1 });
+  expect(draft.project).toEqual(project);
+  expect(draft.baseline).toBe(projectText(project));
+});
+
+it("conserva los efectos elegidos, que no cambian los .seq", async () => {
+  const project = createProject();
+  const tone = { ...project.tone, delayEnabled: true, delayMix: 100, delayFeedback: 80, delayDivision: "1/8T" as const, compEnabled: true };
+  const edited = { ...project, tone };
+  expect(parseProjectText(projectText(edited)).project).toEqual(edited);
+  const bytes = (p: typeof project) => Promise.all(seqFiles(p.bank).map((file) => file.arrayBuffer()));
+  expect(await bytes(edited)).toEqual(await bytes(project));
+});
+
+it("rechaza efectos fuera de rango o de tipo equivocado", () => {
+  const stored = JSON.parse(projectText(createProject()));
+  const open = (tone: object) => () => parseProjectText(JSON.stringify({ ...stored, tone: { ...stored.tone, ...tone } }));
+  for (const delayMix of [-1, 101, "35", null]) expect(open({ delayMix })).toThrow(/Mezcla del delay/);
+  for (const delayFeedback of [-1, 81, "40", null]) expect(open({ delayFeedback })).toThrow(/Repeticiones del delay/);
+  for (const delayDivision of ["1/2", 0.75, null]) expect(open({ delayDivision })).toThrow(/Tiempo de delay/);
+  for (const value of [0, "false", null]) {
+    expect(open({ delayEnabled: value })).toThrow(/Delay/);
+    expect(open({ compEnabled: value })).toThrow(/Compresor/);
+  }
+});

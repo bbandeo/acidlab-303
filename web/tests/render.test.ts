@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearPattern, type Pattern, type Step } from "../src/domain";
 import { createProject, DEFAULT_TONE } from "../src/project";
-import { AcidSynth, loopsDuration, RENDER_TAIL_S, stepLength } from "../src/synth";
+import { AcidSynth, loopsDuration, RENDER_TAIL_S, renderTail, stepLength } from "../src/synth";
 
 // El render sin Web Audio: un contexto offline de mentira y el agendado reemplazado por un registro.
 const silent = clearPattern(createProject().bank.patterns.A);
@@ -19,6 +19,8 @@ let closings: number[];
 let takes: Record<string, unknown>[];
 /** Deja el gate abierto, como un tie o un slide hacia el paso siguiente. */
 let held: boolean;
+/** Lo que devuelve el contexto offline. */
+let rendered: unknown;
 
 beforeEach(() => {
   contexts = [];
@@ -27,11 +29,18 @@ beforeEach(() => {
   closings = [];
   takes = [];
   held = false;
+  rendered = "audio";
   vi.stubGlobal("OfflineAudioContext", class {
     constructor(channels: number, frames: number, rate: number) { contexts.push({ channels, frames, rate }); }
-    startRendering() { return Promise.resolve("audio"); }
+    startRendering() { return Promise.resolve(rendered); }
+    createBuffer(_: number, length: number) {
+      const data = new Float32Array(length);
+      return { length, getChannelData: () => data, copyToChannel: (source: Float32Array) => data.set(source) };
+    }
   });
   const proto = AcidSynth.prototype as unknown as Record<string, (...args: never[]) => void>;
+  // La sonda del delay arma su propio contexto offline; se prueba en synth.test.ts.
+  vi.spyOn(proto, "measureLoop").mockImplementation(() => {});
   vi.spyOn(proto, "buildGraph").mockImplementation(function (this: Record<string, unknown>) { takes.push(this); });
   vi.spyOn(proto, "schedule").mockImplementation(function (this: { gateClose: unknown }, ...args: unknown[]) {
     const [step, next, t, dur] = args as [Step, Step, number, number];
@@ -122,4 +131,26 @@ it("no toca la reproducción en curso", async () => {
   expect(synth.bpm).toBe(100);
   expect(synth.chain).toBe(false);
   expect(synth.playing).toBe(false);
+});
+
+it("suma al final la cola del delay, sin agendar notas de más", async () => {
+  const tone = { ...DEFAULT_TONE, delayEnabled: true, delayFeedback: 60 };
+  const patterns = [named("C", 4)];
+  await new AcidSynth().renderOffline(patterns, BPM, tone, 1);
+  const tail = renderTail(tone, BPM);
+  expect(tail).toBeGreaterThan(RENDER_TAIL_S + 1);
+  expect(contexts[0]!.frames).toBe(Math.ceil((loopsDuration(patterns, BPM, 1) + tail) * 44100));
+  expect(played).toHaveLength(4);
+});
+
+it("con compresor recorta los 6 ms que el audio sale atrasado, sin cambiar el largo", async () => {
+  const patterns = [named("C", 4)];
+  const frames = Math.ceil((loopsDuration(patterns, BPM, 1) + RENDER_TAIL_S) * 44100);
+  const late = Float32Array.from({ length: frames + 264 }, (_, i) => i);
+  rendered = { getChannelData: () => late };
+  const audio = await new AcidSynth().renderOffline(patterns, BPM, { ...DEFAULT_TONE, compEnabled: true }, 1);
+  expect(contexts[0]!.frames).toBe(frames + 264);
+  expect(audio.length).toBe(frames);
+  expect(audio.getChannelData(0)[0]).toBe(264);
+  expect(audio.getChannelData(0)[frames - 1]).toBe(frames + 263);
 });

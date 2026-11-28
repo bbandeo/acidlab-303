@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { createProject, DEFAULT_TONE } from "../src/project";
+import { BPM_RANGE, createProject, DEFAULT_TONE } from "../src/project";
 import { clearPattern, type Step } from "../src/domain";
-import { AcidSynth, noteEnvelope, driveCurve, driveLevels, volumeGain, vcaCurve, vcaLevels, filterDepths, postHpHz, resoComp, slideTimeConstant } from "../src/synth";
+import { AcidSynth, noteEnvelope, driveCurve, driveLevels, volumeGain, vcaCurve, vcaLevels, filterDepths, postHpHz, resoComp, slideTimeConstant, delaySeconds, delayLevels, measureLoopExtra, renderTail, limiterCurve, RENDER_TAIL_S } from "../src/synth";
 
 it("uses legacy attacks at migration values and preserves unaccented amplitude", () => {
   expect(noteEnvelope(DEFAULT_TONE, false)).toEqual({ peak: 0.55, excursion: 2400, decay: 0.12 });
@@ -236,4 +236,75 @@ it.each([
   }
   synth.stop();
   vi.useRealTimers();
+});
+
+it("sincroniza el delay con el tempo", () => {
+  expect(delaySeconds(120, "1/4")).toBeCloseTo(0.5);
+  expect(delaySeconds(120, "3/16")).toBeCloseTo(0.375);
+  expect(delaySeconds(120, "1/8")).toBeCloseTo(0.25);
+  expect(delaySeconds(120, "1/8T")).toBeCloseTo(0.5 / 3);
+  expect(delaySeconds(120, "1/16")).toBeCloseTo(0.125);
+  // La línea de retardo mide 1 s: la figura más larga al tempo más lento entra.
+  expect(delaySeconds(BPM_RANGE.min, "1/4")).toBeLessThanOrEqual(1);
+});
+
+it("con el delay apagado no entra, no sale ni se realimenta nada", () => {
+  expect(delayLevels({ ...DEFAULT_TONE, delayMix: 100, delayFeedback: 80 })).toEqual({ send: 0, mix: 0, feedback: 0 });
+  expect(delayLevels({ ...DEFAULT_TONE, delayEnabled: true, delayMix: 50, delayFeedback: 60 }))
+    .toEqual({ send: 1, mix: 0.5, feedback: 0.6 });
+});
+
+it("alarga la cola del render hasta que las repeticiones bajan 60 dB", () => {
+  const on = { ...DEFAULT_TONE, delayEnabled: true };
+  expect(renderTail(DEFAULT_TONE, 120)).toBe(RENDER_TAIL_S);
+  expect(renderTail({ ...on, delayMix: 0 }, 120)).toBe(RENDER_TAIL_S);
+  expect(renderTail({ ...on, delayFeedback: 0 }, 120)).toBeCloseTo(RENDER_TAIL_S + 0.375);
+  for (const delayFeedback of [5, 40, 80]) {
+    const repeats = (renderTail({ ...on, delayFeedback }, 120) - RENDER_TAIL_S) / 0.375;
+    expect((delayFeedback / 100) ** (repeats - 1)).toBeLessThanOrEqual(0.001);
+    expect((delayFeedback / 100) ** (repeats - 2)).toBeGreaterThan(0.001);
+  }
+});
+
+it("el limitador no toca lo que está por debajo del codo y nunca llega a recortar", () => {
+  const curve = limiterCurve();
+  // Entrada dividida por 4: el índice i representa 4·(i − 1024)/1024.
+  const level = (i: number) => 4 * (i - 1024) / 1024;
+  for (const [i, y] of curve.entries()) {
+    if (Math.abs(level(i)) <= 0.8) expect(y).toBeCloseTo(level(i), 6);
+    expect(Math.abs(y)).toBeLessThanOrEqual(0.981);
+    expect(y).toBeCloseTo(-curve[2048 - i]!, 6);
+    if (i) expect(y).toBeGreaterThanOrEqual(curve[i - 1]!);
+  }
+});
+
+/** Contexto offline de mentira: el delay realimentado repite cada `delayTime` y suma `extra` muestras por vuelta. */
+const loopingContext = (extra: number) => class {
+  destination = {};
+  private frames = 0;
+  constructor(_: number, private length: number, private rate: number) {}
+  createBuffer = () => ({ getChannelData: () => new Float32Array(1) });
+  createBufferSource = () => ({ connect: <T>(target: T) => target, start: () => {} });
+  createGain = () => ({ connect: <T>(target: T) => target });
+  createDelay = () => {
+    const rate = this.rate, setFrames = (frames: number) => { this.frames = frames; };
+    return { delayTime: { set value(seconds: number) { setFrames(Math.round(seconds * rate)); } }, connect: <T>(target: T) => target };
+  };
+  startRendering = () => {
+    const data = new Float32Array(this.length);
+    for (let at = this.frames, level = 1; at < this.length; at += this.frames + extra, level *= 0.5) data[at] = level;
+    return Promise.resolve({ getChannelData: () => data });
+  };
+};
+
+it.each([0, 128, 256])("mide las %i muestras que el navegador suma a cada vuelta del delay", async (extra) => {
+  vi.stubGlobal("OfflineAudioContext", loopingContext(extra));
+  await expect(measureLoopExtra(44100)).resolves.toBe(extra);
+  vi.unstubAllGlobals();
+});
+
+it("sin cómo medir, no compensa el delay", async () => {
+  vi.stubGlobal("OfflineAudioContext", undefined);
+  await expect(measureLoopExtra(48000)).resolves.toBe(0);
+  vi.unstubAllGlobals();
 });

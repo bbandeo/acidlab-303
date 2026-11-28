@@ -102,9 +102,9 @@ Archivos nuevos: `web/src/dsp/ladder.ts`, `dsp/envelopes.ts`, `dsp/voice.ts` (TS
 - [x] **9.5** Configurar Vite para el módulo del worklet (`new URL(..., import.meta.url)`) y comprobar que funciona sin conexión con el PWA.
 
 ## Feature 10: efectos (opcional). Esfuerzo M
-- [ ] **10.1** Delay sincronizado al tempo (DelayNode + highpass/lowpass de 3 kHz en la realimentación), con mezcla.
-- [ ] **10.2** `DynamicsCompressorNode` (−14 dB, 2,5:1) como compresión de volumen, más un limitador al final.
-- [ ] **10.3** Parámetros en `Tone`, opcionales al parsear.
+- [x] **10.1** Delay sincronizado al tempo (DelayNode + highpass/lowpass de 3 kHz en la realimentación), con mezcla.
+- [x] **10.2** `DynamicsCompressorNode` (−14 dB, 2,5:1) como compresión de volumen, más un limitador al final.
+- [x] **10.3** Parámetros en `Tone`, opcionales al parsear.
 
 ---
 

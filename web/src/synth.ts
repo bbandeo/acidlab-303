@@ -1,4 +1,4 @@
-// Preview Web Audio estilo 303: voz → saturación del VCA → Drive → volumen.
+// Preview Web Audio estilo 303: voz → saturación del VCA → Drive (+ delay) → compresor → volumen → limitador.
 // La voz corre en un AudioWorklet (escalera de diodos, ver dsp/voice.ts); sin worklet la reemplazan nodos nativos:
 // saw o cuadrada → paso-altos → lowpass resonante → paso-altos → VCA.
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
@@ -9,7 +9,7 @@ import { AMP_RELEASE_S } from "./dsp/envelopes";
 import { FILTER_CEILING_HZ, VCA_BASE, VOICE_PROCESSOR, type VoiceMessage, type VoiceParams } from "./dsp/voice";
 import voiceUrl from "./worklet/voice-processor.ts?worker&url";
 
-import { DEFAULT_TONE, GROOVE_CONTROLS, TONE_CONTROLS, type Tone } from "./project";
+import { DEFAULT_TONE, GROOVE_CONTROLS, TONE_CONTROLS, type DelayDivision, type Tone } from "./project";
 
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_S = 0.1;
@@ -42,6 +42,72 @@ const VOICE_DECAY_S = 0.48;
 const VOICE_ACCENT_CENTS = 1200;
 /** Cola del render después del último paso: entran el release del gate y el bombo, que dura 0,34 s. */
 export const RENDER_TAIL_S = 0.5;
+
+/** Duración de cada figura del delay, en negras. */
+const DELAY_BEATS: Record<DelayDivision, number> = { "1/16": 0.25, "1/8T": 1 / 3, "1/8": 0.5, "3/16": 0.75, "1/4": 1 };
+/** Alcanza para la figura más larga al tempo más lento. */
+const DELAY_MAX_S = 1;
+/** Filtros de la realimentación del delay: cada repetición pierde graves y agudos. */
+const DELAY_HP_HZ = 200;
+const DELAY_LP_HZ = 3000;
+/** Nivel, respecto de la primera repetición, a partir del cual la cola se da por terminada (−60 dB). */
+const DELAY_FLOOR = 0.001;
+/** Ajustes del compresor. El nodo suma por su cuenta una ganancia de compensación. */
+const COMPRESSOR = { threshold: -14, ratio: 2.5, knee: 6, attack: 0.01, release: 0.15 };
+/** Anticipación fija de DynamicsCompressorNode: lo que se atrasa el audio que pasa por él. */
+const COMPRESSOR_LATENCY_S = 0.006;
+/** El limitador no toca nada por debajo del codo y nunca pasa del techo. */
+const LIMITER_KNEE = 0.8;
+const LIMITER_CEILING = 0.98;
+/** Rango de entrada que cubre su curva. */
+const LIMITER_RANGE = 4;
+
+export const delaySeconds = (bpm: number, division: DelayDivision) => 60 / bpm * DELAY_BEATS[division];
+
+/** Retardo de la sonda de `measureLoopExtra`, en muestras: más largo que un bloque de render. */
+const PROBE_FRAMES = 512;
+
+/**
+ * Muestras que este navegador le suma a cada vuelta de un delay realimentado: Chromium agrega un bloque
+ * de render (128) y Firefox ninguna. Se mide con un impulso, porque la especificación no obliga a ninguna
+ * de las dos cosas. Si no se puede medir, 0.
+ */
+export async function measureLoopExtra(sampleRate: number): Promise<number> {
+  try {
+    const ctx = new OfflineAudioContext(1, 3 * PROBE_FRAMES, sampleRate);
+    const impulse = ctx.createBuffer(1, 1, sampleRate);
+    impulse.getChannelData(0)[0] = 1;
+    const source = ctx.createBufferSource();
+    source.buffer = impulse;
+    const delay = ctx.createDelay(1);
+    delay.delayTime.value = PROBE_FRAMES / sampleRate;
+    const loop = ctx.createGain();
+    source.connect(delay).connect(ctx.destination);
+    delay.connect(loop).connect(delay);
+    source.start();
+    const data = (await ctx.startRendering()).getChannelData(0);
+    // La segunda repetición, la primera que dio una vuelta, tendría que caer en 2 · PROBE_FRAMES.
+    let at = Math.floor(1.5 * PROBE_FRAMES);
+    for (let i = at + 1; i < data.length; i++) if (Math.abs(data[i]!) > Math.abs(data[at]!)) at = i;
+    return data[at] ? Math.max(0, at - 2 * PROBE_FRAMES) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Ganancias del delay: apagado no entra, no sale ni se realimenta nada. */
+export function delayLevels(tone: Tone) {
+  const on = Number(tone.delayEnabled);
+  return { send: on, mix: on * tone.delayMix / 100, feedback: on * tone.delayFeedback / 100 };
+}
+
+/** Cola que necesita el render: la fija y, con delay audible, lo que tardan en apagarse las repeticiones. */
+export function renderTail(tone: Tone, bpm: number): number {
+  const { mix, feedback } = delayLevels(tone);
+  if (!mix) return RENDER_TAIL_S;
+  const repeats = feedback ? 1 + Math.ceil(Math.log(DELAY_FLOOR) / Math.log(feedback)) : 1;
+  return RENDER_TAIL_S + repeats * delaySeconds(bpm, tone.delayDivision);
+}
 
 /** Duración del paso `i`: con swing, el par se alarga lo mismo que se acorta el impar que le sigue. */
 export function stepLength(bpm: number, triplet: boolean, swing: number, i: number): number {
@@ -97,6 +163,15 @@ export const vcaLevels = () => ({ input: VCA_LEVEL / VCA_RANGE, output: 1 / VCA_
 /** Saturación asimétrica del VCA, sin continua en reposo. Espera la entrada dividida por VCA_RANGE. */
 export function vcaCurve(): Float32Array<ArrayBuffer> {
   return waveshaperCurve((x) => softClip(VCA_RANGE * x + VCA_BIAS) - softClip(VCA_BIAS));
+}
+
+/** Limitador sin latencia: recto hasta el codo y curvado hacia el techo. Espera la entrada dividida por LIMITER_RANGE. */
+export function limiterCurve(): Float32Array<ArrayBuffer> {
+  const room = LIMITER_CEILING - LIMITER_KNEE;
+  return waveshaperCurve((x) => {
+    const level = Math.abs(LIMITER_RANGE * x);
+    return Math.sign(x) * (level <= LIMITER_KNEE ? level : LIMITER_KNEE + room * Math.tanh((level - LIMITER_KNEE) / room));
+  });
 }
 
 const resoRatio = (tone: Tone) => tone.resonance / TONE_CONTROLS.resonance.max;
@@ -178,7 +253,21 @@ export class AcidSynth {
   private filterAccentDepth!: GainNode;
   private accentEnv!: ConstantSourceNode;
   private accentDepth!: GainNode;
+  /** Suma de voz, delay y ritmo: lo que entra al compresor y al volumen. */
+  private bus!: GainNode;
+  private delay?: DelayNode;
+  private delaySend!: GainNode;
+  private delayFeedback!: GainNode;
+  private delayReturn!: GainNode;
+  /** Segundos que el navegador le suma a cada vuelta de la realimentación del delay. */
+  private loopExtra = 0;
+  /** Caminos paralelos, sin y con compresor y limitador: se cruzan al prender o apagar. */
+  private uncompressed!: GainNode;
+  private compressed!: GainNode;
+  private unlimited!: GainNode;
+  private limited!: GainNode;
   private master!: GainNode;
+  private output!: GainNode;
   private analyser?: AnalyserNode;
   private drumNoise?: AudioBuffer;
   private drumSources = new Set<AudioScheduledSourceNode>();
@@ -228,7 +317,22 @@ export class AcidSynth {
       const from = Math.max(this.ctx.currentTime, this.lastTime);
       if (this.nextTime > from) this.rescale(from, this.tempo / bpm);
     }
+    const changed = bpm !== this.tempo;
     this.tempo = bpm;
+    // El delay sigue al tempo, suene o no el secuenciador.
+    if (changed && this.ctx && this.delay) {
+      this.delay.delayTime.setTargetAtTime(this.loopTime(this.tone), this.ctx.currentTime, 0.015);
+    }
+  }
+
+  /** Retardo de la línea realimentada: la figura menos lo que el navegador agrega en cada vuelta. */
+  private loopTime(tone: Tone): number {
+    return delaySeconds(this.tempo, tone.delayDivision) - this.loopExtra;
+  }
+
+  /** Mide en este navegador, a la frecuencia de `ctx`, lo que hay que descontarle al delay. */
+  private async measureLoop(ctx: BaseAudioContext): Promise<void> {
+    this.loopExtra = await measureLoopExtra(ctx.sampleRate) / ctx.sampleRate || 0;
   }
 
   /** Escala por `ratio` lo que va de `from` al paso siguiente, sin que el reataque pise el cierre del gate. */
@@ -291,6 +395,17 @@ export class AcidSynth {
     set(this.driveLevel.gain, levels.output, oldLevels?.output);
     set(this.dry.gain, 1 - mix(this.tone), previous && 1 - mix(previous));
     set(this.wet.gain, mix(this.tone), previous && mix(previous));
+    const delay = delayLevels(this.tone);
+    const oldDelay = previous && delayLevels(previous);
+    set(this.delay!.delayTime, this.loopTime(this.tone), previous && this.loopTime(previous));
+    set(this.delaySend.gain, delay.send, oldDelay?.send);
+    set(this.delayFeedback.gain, delay.feedback, oldDelay?.feedback);
+    set(this.delayReturn.gain, delay.mix, oldDelay?.mix);
+    const comp = (tone: Tone) => Number(tone.compEnabled);
+    for (const [off, on] of [[this.uncompressed, this.compressed], [this.unlimited, this.limited]] as const) {
+      set(off.gain, 1 - comp(this.tone), previous && 1 - comp(previous));
+      set(on.gain, comp(this.tone), previous && comp(previous));
+    }
     if (this.send) {
       this.send({ type: "params", params: voiceParams(this.tone) });
       return;
@@ -311,7 +426,7 @@ export class AcidSynth {
     if (this.ctx) return this.ctx;
     const ctx = new AudioContext();
     this.ctx = ctx;
-    this.ready = loadWorklet(ctx).then((loaded) => this.connectLive(ctx, loaded));
+    this.ready = Promise.all([loadWorklet(ctx), this.measureLoop(ctx)]).then(([loaded]) => this.connectLive(ctx, loaded));
     return ctx;
   }
 
@@ -354,13 +469,63 @@ export class AcidSynth {
     this.voiceInput.connect(vcaShaper).connect(vcaOutput);
     if (this.send) vcaOutput.connect(out);
     else this.buildNativeVoice(ctx, vcaOutput, out);
-    this.master = ctx.createGain();
-    this.master.gain.value = volumeGain(this.volume);
-    out.connect(this.dry).connect(this.master);
-    out.connect(this.driveInput).connect(shaper).connect(this.driveLevel).connect(this.wet).connect(this.master);
-    this.master.connect(ctx.destination);
+    this.bus = ctx.createGain();
+    out.connect(this.dry).connect(this.bus);
+    out.connect(this.driveInput).connect(shaper).connect(this.driveLevel).connect(this.wet).connect(this.bus);
+    this.buildDelay(ctx, [this.dry, this.wet]);
+    this.buildOutput(ctx);
     this.applyTone();
     if (!this.send) this.osc.start();
+  }
+
+  /**
+   * Delay de envío: toma la voz después del Drive y vuelve a la mezcla; el bombo y los hats no pasan.
+   * La línea realimentada es más corta que la figura en `loopExtra`; la salida pasa por un retardo fijo
+   * de ese largo, fuera del ciclo. Así la repetición k cae en k figuras, la primera incluida.
+   */
+  private buildDelay(ctx: BaseAudioContext, sources: AudioNode[]): void {
+    this.delay = ctx.createDelay(DELAY_MAX_S);
+    this.delaySend = ctx.createGain();
+    this.delayFeedback = ctx.createGain();
+    this.delayReturn = ctx.createGain();
+    const align = ctx.createDelay(DELAY_MAX_S);
+    align.delayTime.value = this.loopExtra;
+    const filter = (type: BiquadFilterType, frequency: number) => {
+      const node = ctx.createBiquadFilter();
+      node.type = type;
+      node.frequency.value = frequency;
+      node.Q.value = FLAT_Q_DB; // Sin pico: la realimentación nunca gana nivel.
+      return node;
+    };
+    for (const source of sources) source.connect(this.delaySend);
+    this.delaySend.connect(this.delay).connect(align).connect(this.delayReturn).connect(this.bus);
+    this.delay.connect(filter("highpass", DELAY_HP_HZ)).connect(filter("lowpass", DELAY_LP_HZ))
+      .connect(this.delayFeedback).connect(this.delay);
+  }
+
+  /**
+   * Compresor → volumen → limitador. Apagado, la mezcla va derecho por el volumen y el audio no cambia.
+   * El volumen va después del compresor: moverlo no cambia cuánto comprime.
+   */
+  private buildOutput(ctx: BaseAudioContext): void {
+    const compressor = ctx.createDynamicsCompressor();
+    for (const [key, value] of Object.entries(COMPRESSOR)) compressor[key as keyof typeof COMPRESSOR].value = value;
+    const limiterInput = ctx.createGain();
+    limiterInput.gain.value = 1 / LIMITER_RANGE;
+    const limiter = ctx.createWaveShaper();
+    limiter.curve = limiterCurve();
+    this.uncompressed = ctx.createGain();
+    this.compressed = ctx.createGain();
+    this.unlimited = ctx.createGain();
+    this.limited = ctx.createGain();
+    this.master = ctx.createGain();
+    this.master.gain.value = volumeGain(this.volume);
+    this.output = ctx.createGain();
+    this.bus.connect(this.uncompressed).connect(this.master);
+    this.bus.connect(compressor).connect(this.compressed).connect(this.master);
+    this.master.connect(this.unlimited).connect(this.output);
+    this.master.connect(limiterInput).connect(limiter).connect(this.limited).connect(this.output);
+    this.output.connect(ctx.destination);
   }
 
   /** La voz de respaldo, con nodos nativos: entra a `voiceInput` y sale de la saturación hacia `out`. */
@@ -420,14 +585,14 @@ export class AcidSynth {
     if (!this.analyser) {
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.master.connect(this.analyser);
+      this.output.connect(this.analyser);
     }
     return this.analyser;
   }
 
   private scheduleDrum(ctx: BaseAudioContext, kind: "kick" | "hats", at: number): void {
     const envelope = ctx.createGain();
-    envelope.connect(this.master);
+    envelope.connect(this.bus);
     const end = at + (kind === "kick" ? 0.34 : 0.07);
     let source: AudioScheduledSourceNode;
     if (kind === "kick") {
@@ -597,7 +762,7 @@ export class AcidSynth {
 
   /**
    * Genera el audio de `loops` vueltas de `patterns`, en fila, con el Swing, el Gate, el volumen y el
-   * ritmo de la escucha. Usa un sinte aparte: no toca la reproducción en curso.
+   * ritmo de la escucha, más la cola del delay. Usa un sinte aparte: no toca la reproducción en curso.
    */
   async renderOffline(patterns: readonly Pattern[], bpm: number, tone: Tone, loops: number): Promise<AudioBuffer> {
     // Los ajustes de escucha se copian antes de esperar nada.
@@ -606,12 +771,14 @@ export class AcidSynth {
     take.bpm = bpm;
     take.setTone(tone);
     take.setVolume(this.volume);
-    const frames = Math.ceil((loopsDuration(patterns, bpm, loops) + RENDER_TAIL_S) * RENDER_RATE);
+    // Con compresor el audio sale atrasado: se renderiza de más y se recorta el comienzo.
+    const latency = tone.compEnabled ? Math.floor(COMPRESSOR_LATENCY_S * RENDER_RATE) : 0;
+    const frames = Math.ceil((loopsDuration(patterns, bpm, loops) + renderTail(tone, bpm)) * RENDER_RATE) + latency;
     const ctx = new OfflineAudioContext(1, frames, RENDER_RATE);
     // Offline no hay cómo asegurar que un `postMessage` llegue antes de la primera muestra:
     // los mensajes se juntan y van con el nodo al crearlo.
     const messages: VoiceMessage[] = [];
-    const worklet = await loadWorklet(ctx);
+    const [worklet] = await Promise.all([loadWorklet(ctx), take.measureLoop(ctx)]);
     if (worklet) take.send = (message) => messages.push(message);
     take.buildGraph(ctx);
     const steps = loops * patterns.reduce((total, p) => total + p.length, 0);
@@ -620,7 +787,11 @@ export class AcidSynth {
     // Un tie o un slide hacia la vuelta que ya no viene dejaría la nota abierta durante la cola.
     if (!take.gateClose) take.closeGate(at, RELEASE_S);
     if (worklet) voiceNode(ctx, messages).connect(take.voiceInput);
-    return ctx.startRendering();
+    const audio = await ctx.startRendering();
+    if (!latency) return audio;
+    const trimmed = ctx.createBuffer(1, frames - latency, RENDER_RATE);
+    trimmed.copyToChannel(audio.getChannelData(0).subarray(latency), 0);
+    return trimmed;
   }
 
   private schedule(step: Step, next: Step, t: number, dur: number): void {

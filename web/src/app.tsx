@@ -4,14 +4,14 @@ import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type Styl
 import { deliver, download, importFile, jsonFile, midiFile, seqFiles, wavFile, type Imported } from "./io";
 import { CC_VOLUME, ccToTone, ccToVolume, listenControlChange, midiFlagEnabled, nextBurst, setMidiFlag, type Burst } from "./midi";
 import { MidiPanel } from "./midi-panel";
-import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, GROOVE_CONTROLS, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
+import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
 import { ManualAsk } from "./manual-ask";
 import { SAMPLES } from "./samples";
 import { deleteBank, getPref, listBanks, setPref } from "./storage";
-import { AcidSynth, loopsDuration, RENDER_TAIL_S } from "./synth";
+import { AcidSynth, loopsDuration, renderTail } from "./synth";
 import { wavGain } from "./wav";
 import { useProject } from "./use-project";
 import { zipFiles } from "./zip";
@@ -48,7 +48,7 @@ function loadTheme(): PanelTheme {
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
-type Screen = "root" | "themes" | "gen" | "groove" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
+type Screen = "root" | "themes" | "gen" | "groove" | "fx" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
@@ -88,6 +88,8 @@ const TRANSPOSITIONS = [
   { label: "Subir una octava", semis: 12 }, { label: "Bajar una octava", semis: -12 },
 ];
 const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
+const onOff = (on: boolean) => on ? "ENCENDIDO" : "APAGADO";
+const FX_KNOBS = [{ control: "delayMix", label: "MEZCLA" }, { control: "delayFeedback", label: "REPETICIONES" }] as const;
 
 /** Una marca por paso, para ver en el menú el efecto de rotar y transponer. */
 const stepMark = (s: Step) => s.gate === "off" ? "·" : s.gate === "tie" ? "—"
@@ -272,6 +274,24 @@ export function App() {
       const next = Math.round((p[control] + by * increment) * 100) / 100;
       return { ...p, [control]: next > max ? min : next < min ? max : next };
     }, `cambio de ${label.toLowerCase()}`);
+  }
+
+  /** Avanza una perilla del delay de a un paso; en los extremos da la vuelta. */
+  function fxStep(control: (typeof FX_KNOBS)[number]["control"], by: 1 | -1) {
+    const { label, min, max, step: increment } = TONE_CONTROLS[control];
+    commit((p) => {
+      const next = p.tone[control] + by * increment;
+      return { ...p, tone: previewTone(p.tone, control, next > max ? min : next < min ? max : next) };
+    }, `cambio de ${label.toLowerCase()}`);
+  }
+
+  function delayTimeStep(by: 1 | -1) {
+    commit((p) => ({ ...p, tone: { ...p.tone, delayDivision: cycle(DELAY_DIVISIONS, p.tone.delayDivision, by) } }),
+      "cambio de tiempo del delay");
+  }
+
+  function toggleFx(effect: "delayEnabled" | "compEnabled", label: string) {
+    commit((p) => ({ ...p, tone: { ...p.tone, [effect]: !p.tone[effect] } }), `bypass del ${label}`);
   }
 
   function tapTempo(now: number) {
@@ -588,7 +608,7 @@ export function App() {
 
   const wavPatterns = (only?: PatternKey) => (only ? [only] : PATTERN_KEYS).map((k) => bank.patterns[k]);
   const wavSeconds = (only?: PatternKey) =>
-    Math.round(loopsDuration(wavPatterns(only), bpm, wavLoops) + RENDER_TAIL_S);
+    Math.round(loopsDuration(wavPatterns(only), bpm, wavLoops) + renderTail(current.tone, bpm));
 
   /** Sin `only` exporta el banco entero. */
   async function exportWav(only?: PatternKey) {
@@ -663,7 +683,7 @@ export function App() {
     const titles: Record<Screen, string> = {
       root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
       import: "IMPORTAR .SEQ", pending: "SIN GUARDAR", about: "ACERCA DE",
-      samples: "EJEMPLOS", guides: "GUÍAS", groove: "TEMPO Y SWING",
+      samples: "EJEMPLOS", guides: "GUÍAS", groove: "TEMPO Y SWING", fx: "EFECTOS",
     };
     return (
       <MenuShell title={titles[screen]} footer={bank.name} onBack={backMenu} onClose={closeMenu}>
@@ -671,6 +691,7 @@ export function App() {
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
           <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
           <MenuItem label="TEMPO Y SWING" sub={`${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`} onClick={() => setScreen("groove")} />
+          <MenuItem label="EFECTOS" sub={`Delay ${current.tone.delayEnabled ? current.tone.delayDivision : "apagado"} · compresor ${current.tone.compEnabled ? "encendido" : "apagado"}`} onClick={() => setScreen("fx")} />
           <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq, .mid y .wav"} onClick={() => setScreen("file")} />
           <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
           <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
@@ -750,6 +771,20 @@ export function App() {
             onClick={(e) => { if (e.detail === 0) tapTempo(e.timeStamp); }}>TAP TEMPO</button>
         </div>}
 
+        {screen === "fx" && <div class="m-sections">
+          <div class="m-file-group"><h2 class="m-group-title">Delay</h2><div class="m-list">
+            <ValueRow label="DELAY" value={onOff(current.tone.delayEnabled)} onClick={() => toggleFx("delayEnabled", "delay")} />
+            <ValueRow label="TIEMPO" value={current.tone.delayDivision} onClick={() => delayTimeStep(1)} onPrev={() => delayTimeStep(-1)} />
+            {FX_KNOBS.map(({ control, label }) => <ValueRow key={control} label={label} value={`${current.tone[control]}%`}
+              onClick={() => fxStep(control, 1)} onPrev={() => fxStep(control, -1)} />)}
+          </div></div>
+          <div class="m-file-group"><h2 class="m-group-title">Salida</h2><div class="m-list">
+            <ValueRow label="COMPRESOR" value={onOff(current.tone.compEnabled)} onClick={() => toggleFx("compEnabled", "compresor")} />
+          </div></div>
+          <MenuNote>El delay sigue al tempo y solo toma el bajo, no el bombo ni los hats; 3/16 es la corchea con puntillo. El compresor toma toda la mezcla y suma un limitador al final.</MenuNote>
+          <MenuNote>Efectos: solo preview y .wav; no van al TD-3 ni cambian el .seq o el .mid.</MenuNote>
+        </div>}
+
         {screen === "pattern" && <div class="m-sections">
           <MenuNote>{stored.steps.slice(0, stored.length).map(stepMark).join("  ")}</MenuNote>
           <div class="m-file-group"><h2 class="m-group-title">Rotar</h2><div class="m-list">
@@ -811,7 +846,7 @@ export function App() {
           <ActionRow label={`Exportar ${key} a .wav`} sub={`${wavSeconds(key)} s · ${bank.name}-${key}.wav`} disabled={busy} onClick={() => void exportWav(key)} />
           <ActionRow label="Exportar A–D a .wav" sub={`A→B→C→D · ${wavSeconds()} s · ${bank.name}.wav`} disabled={busy} onClick={() => void exportWav()} />
           </div>
-          <MenuNote>Suena como la escucha: timbre, tempo, swing, gate, volumen y, si están activos, bombo y hats. Si los picos se pasan, baja el nivel de todo el archivo para no recortar.</MenuNote>
+          <MenuNote>Suena como la escucha: timbre, tempo, swing, gate, volumen y, si están activos, efectos, bombo y hats. Con delay, suma su cola al final. Si los picos se pasan, baja el nivel de todo el archivo para no recortar.</MenuNote>
           </div>
           <div class="m-file-group"><h2 class="m-group-title">Banco</h2><div class="m-list">
           <ActionRow label="Descargar banco JSON" sub={`${bank.name}.json`} onClick={() => { download(jsonFile(bank)); info("JSON ↓"); }} />

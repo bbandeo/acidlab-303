@@ -14,15 +14,24 @@ export const TONE_CONTROLS = {
   accent: { label: "Accent", min: 0, max: 100, step: 1, unit: "%" },
   slide: { label: "Slide", min: 20, max: 200, step: 5, unit: "ms" },
   drive: { label: "Drive", min: 0, max: 100, step: 1, unit: "%" },
+  delayMix: { label: "Mezcla del delay", min: 0, max: 100, step: 5, unit: "%" },
+  delayFeedback: { label: "Repeticiones del delay", min: 0, max: 80, step: 5, unit: "%" },
 };
 
 export type ToneKey = keyof typeof TONE_CONTROLS;
 export const WAVEFORMS = ["saw", "square"] as const;
 export type Waveform = (typeof WAVEFORMS)[number];
-export type Tone = Record<ToneKey, number> & { waveform: Waveform; driveEnabled: boolean; legacySlideAccent?: true };
+/** Tiempos del delay, en figuras: 3/16 es la corchea con puntillo y 1/8T, la de tresillo. */
+export const DELAY_DIVISIONS = ["1/16", "1/8T", "1/8", "3/16", "1/4"] as const;
+export type DelayDivision = (typeof DELAY_DIVISIONS)[number];
+export type Tone = Record<ToneKey, number> & {
+  waveform: Waveform; driveEnabled: boolean; delayDivision: DelayDivision;
+  delayEnabled: boolean; compEnabled: boolean; legacySlideAccent?: true;
+};
 export const DEFAULT_TONE: Tone = {
   tuning: 0, cutoff: 500, resonance: 12, envelope: 50, decay: 50, accent: 50, slide: 60, drive: 0,
   waveform: "saw", driveEnabled: false,
+  delayMix: 35, delayFeedback: 40, delayDivision: "3/16", delayEnabled: false, compEnabled: false,
 };
 
 /** Swing y duración del gate: ajustes de escucha (y el swing, del .mid). No viajan en .seq ni SysEx. */
@@ -132,8 +141,19 @@ export function parseProjectText(text: string, legacyGenerator = DEFAULT_GENERAT
     if (!WAVEFORMS.includes(storedTone.waveform as Waveform)) throw new Error("Forma de onda inválida");
     tone.waveform = storedTone.waveform as Waveform;
   }
-  // Tuning y Slide llegaron después del formato v1: los proyectos anteriores no los traen.
-  for (const key of ["tuning", "slide"] as const) {
+  // Los efectos llegaron después del formato v1: sin ellos quedan apagados.
+  for (const [key, label] of [["delayEnabled", "Delay"], ["compEnabled", "Compresor"]] as const) {
+    const value = storedTone[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") throw new Error(`El estado de ${label} debe ser booleano`);
+    tone[key] = value;
+  }
+  if (storedTone.delayDivision !== undefined) {
+    if (!DELAY_DIVISIONS.includes(storedTone.delayDivision as DelayDivision)) throw new Error("Tiempo de delay inválido");
+    tone.delayDivision = storedTone.delayDivision as DelayDivision;
+  }
+  // Tampoco traen Tuning, Slide ni las perillas del delay.
+  for (const key of ["tuning", "slide", "delayMix", "delayFeedback"] as const) {
     if (storedTone[key] === undefined) storedTone[key] = DEFAULT_TONE[key];
   }
   for (const key of Object.keys(TONE_CONTROLS) as ToneKey[]) {
