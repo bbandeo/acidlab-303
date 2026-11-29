@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { presetPolicy } from "../src/creative/types";
 import {
   auditionId,
+  auditionTarget,
   changeSource,
   configureMutation,
   generateMutation,
@@ -272,5 +273,19 @@ describe("textos y estados del panel", () => {
     expect(lockPadState(config, 2, "gate", 16)).toEqual({ pressed: false, overridden: true, inactive: false });
     expect(lockPadState(config, 3, "gate", 16)).toEqual({ pressed: false, overridden: false, inactive: false });
     expect(lockPadState(config, 12, "step", 12)).toEqual({ pressed: false, overridden: false, inactive: true });
+  });
+});
+
+describe("ruta de audición del panel", () => {
+  it("auditionTarget: original A con id …:A, candidato elegido con su id, y nada si el origen quedó obsoleto", () => {
+    const { project, open, generated, chosen } = explore();
+    const before = projectText(project);
+    expect(auditionTarget(open, true)).toEqual({ id: auditionId(open, null), pattern: open.source });
+    expect(auditionTarget(generated, true)!.id).toBe(`session-1:${generated.generation}:A`);
+    expect(auditionTarget(chosen, true)).toEqual({ id: auditionId(chosen, 0), pattern: chosen.batch!.candidates[0]!.pattern });
+    expect(auditionTarget(chosen, false)).toBeNull();
+    expect(auditionTarget(selectCandidate(generated, 99), true)).toBeNull();
+    // Elegir qué escuchar no toca el proyecto.
+    expect(projectText(project)).toBe(before);
   });
 });

@@ -6,6 +6,7 @@ import { canonicalPatternKey, makeRecipe, validateRequest } from "../creative/ra
 import { presetPolicy, type CreativePolicy, type LockField, type MutationBatch, type MutationRequest } from "../creative/types";
 import { cloneBank, clonePattern, type Pattern, type PatternKey } from "../domain";
 import type { Project } from "../project";
+import type { AuditionTarget } from "./audition-route";
 
 export type MutationConfig = Omit<MutationRequest, "source">;
 export interface MutationSession {
@@ -130,6 +131,16 @@ export function mutationPanelState(s: MutationSession, currentSourceValid: boole
 /** Id de audición inmutable: `sesión:generación:índice`, con `A` para el original. */
 export function auditionId(s: MutationSession, index: number | null): string {
   return `${s.sessionId}:${s.generation}:${index ?? "A"}`;
+}
+
+/**
+ * Qué pedirle a `synth.setAudition` para la selección vigente: el original (id `…:A`) o el candidato elegido.
+ * `null` si el origen quedó obsoleto o la selección no existe: entonces se vuelve al patrón normal.
+ */
+export function auditionTarget(s: MutationSession, currentSourceValid: boolean): AuditionTarget | null {
+  if (!currentSourceValid) return null;
+  const pattern = s.selected === null ? s.source : s.batch?.candidates[s.selected]?.pattern;
+  return pattern ? { id: auditionId(s, s.selected), pattern } : null;
 }
 
 /**

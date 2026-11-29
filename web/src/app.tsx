@@ -4,7 +4,7 @@ import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type Styl
 import { deliver, download, importFile, jsonFile, midiFile, seqFiles, wavFile, type Imported } from "./io";
 import { CC_VOLUME, ccToTone, ccToVolume, listenControlChange, midiFlagEnabled, nextBurst, setMidiFlag, type Burst } from "./midi";
 import { MidiPanel } from "./midi-panel";
-import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
+import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, newId, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
@@ -20,6 +20,11 @@ import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
 import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, ValueRow } from "./panel/menu";
+import { MutationPanel } from "./creative-ui/mutation-panel";
+import {
+  applyMutation, auditionTarget, changeSource, configureMutation, generateMutation, isCurrentSource, openMutation,
+  prepareApply, selectCandidate, type MutationConfig, type MutationSession,
+} from "./creative-ui/session";
 import { version } from "../package.json";
 
 const randomSeed = () => Math.floor(Math.random() * 100000);
@@ -48,9 +53,11 @@ function loadTheme(): PanelTheme {
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
-type Screen = "root" | "themes" | "gen" | "groove" | "fx" | "pattern" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
+type Screen = "root" | "themes" | "gen" | "groove" | "fx" | "pattern" | "mutate" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+/** Sesión de MUTATE y la sesión de proyecto en la que se abrió: si esa cambia, la exploración ya no vale. */
+type Mutation = { session: MutationSession; project: string };
 
 /** Controles del panel, en dos filas de cinco. Volume es local; el resto vive en el proyecto. */
 const PANEL_KNOBS: { key: ToneKey | "waveform" | "volume"; label: string }[] = [
@@ -160,8 +167,19 @@ export function App() {
   }), []);
   const fileInput = useRef<HTMLInputElement>(null);
   const taps = useRef<number[]>([]);
-  const latest = useRef({ current, dirty });
-  latest.current = { current, dirty };
+  const latest = useRef({ current, dirty, sessionId });
+  latest.current = { current, dirty, sessionId };
+  // MUTATE: vista previa sin escribir el banco. Los refs dan lo último a los handlers (sin closures viejos).
+  const [mutation, setMutationState] = useState<Mutation | null>(null);
+  const mutationRef = useRef<Mutation | null>(null);
+  const [mutDest, setMutDestState] = useState<PatternKey>("A");
+  const mutDestRef = useRef<PatternKey>("A");
+  /** Id de audición que suena según el transporte, y el último pedido a `setAudition`. */
+  const [soundingId, setSoundingId] = useState<string | null>(null);
+  const [pendingAudition, setPendingAudition] = useState(false);
+  const requestedId = useRef<string | null>(null);
+  const soundingIdRef = useRef<string | null>(null);
+  const mutationValid = !!mutation && mutation.project === sessionId && isCurrentSource(mutation.session, current, mutation.session.sessionId);
 
   const gesturing = !!(toneGesture || stepGesture || bpmDraft !== null || lenDraft !== null);
   const stored = bank.patterns[key];
@@ -185,9 +203,42 @@ export function App() {
 
   useEffect(() => {
     synth.onStep = (step, pattern) => setPlayAt({ step, pattern });
+    synth.onAuditionStep = (_, id) => {
+      soundingIdRef.current = id;
+      setSoundingId(id);
+      if (id === requestedId.current) setPendingAudition(false);
+    };
     void getFolder().then(setFolder).catch(() => {});
-    return () => synth.stop();
+    return () => {
+      synth.stop();
+      synth.clearAudition();
+    };
   }, [synth]);
+
+  // Ruta de audición de MUTATE: el original (…:A) o la variante elegida suenan en el próximo límite de
+  // patrón; con el origen obsoleto se vuelve al patrón vigente del proyecto, no a la copia vieja.
+  const mutSession = mutation?.session;
+  useEffect(() => {
+    if (!mutSession) return;
+    const target = auditionTarget(mutSession, mutationValid);
+    const id = target?.id ?? null;
+    synth.setAudition(target, PATTERN_KEYS.indexOf(key));
+    requestedId.current = id;
+    setPendingAudition(synth.playing && id !== soundingIdRef.current);
+    // soundingId se lee por ref: que suene lo pedido no vuelve a pedirlo.
+  }, [mutSession?.sessionId, mutSession?.generation, mutSession?.selected, mutationValid, key, synth]);
+
+  // Cualquier salida de la pantalla MUTATE (volver, cerrar, abrir otra pantalla) cancela la exploración.
+  useEffect(() => {
+    if (screen !== "mutate" && mutationRef.current) cancelMutation();
+  }, [screen]);
+
+  // Respaldo: si cambió la sesión del proyecto por cualquier camino, la exploración abierta se descarta.
+  useEffect(() => {
+    if (!mutationRef.current || mutationRef.current.project === sessionId) return;
+    cancelMutation();
+    setScreen((s) => s === "mutate" ? null : s);
+  }, [sessionId]);
 
   useLayoutEffect(() => {
     synth.patterns = PATTERN_KEYS.map((k) => k === key ? pattern : bank.patterns[k]);
@@ -258,6 +309,121 @@ export function App() {
   const fail = (e: unknown) => {
     if (!cancelled(e)) setMsg({ text: e instanceof BankError ? e.errors.join("\n") : e instanceof Error ? e.message : String(e), error: true });
   };
+
+  function setMutation(next: Mutation | null) {
+    mutationRef.current = next;
+    setMutationState(next);
+  }
+
+  function setMutDest(next: PatternKey) {
+    mutDestRef.current = next;
+    setMutDestState(next);
+  }
+
+  /** Abre MUTATE sobre el patrón elegido, con una sesión nueva: origen y destino = ese patrón. */
+  function openMutate() {
+    const { current: project, sessionId: projectSession } = latest.current;
+    setMutation({ session: openMutation(project, newId(), key), project: projectSession });
+    setMutDest(key);
+    setScreen("mutate");
+  }
+
+  /**
+   * Descarta la exploración sin tocar el proyecto. La vuelta al patrón `returnKey` entra en el próximo
+   * límite si está sonando (no se llama a `clearAudition` en reproducción); detenido, olvida lo pedido.
+   */
+  function discardMutation(returnKey: PatternKey) {
+    if (!mutationRef.current) return;
+    setMutation(null);
+    synth.setAudition(null, PATTERN_KEYS.indexOf(returnKey));
+    requestedId.current = null;
+    setPendingAudition(false);
+  }
+
+  /** Cancelar, Escape, ← / ✕ del menú y cualquier navegación fuera de MUTATE pasan por acá. */
+  function cancelMutation() {
+    discardMutation(key);
+  }
+
+  function mutationSourceChange(sourceKey: PatternKey) {
+    const m = mutationRef.current;
+    if (!m) return;
+    try {
+      const { current: project, sessionId: projectSession } = latest.current;
+      const next = changeSource(project, m.session, newId(), sourceKey);
+      setMutation({ session: next.session, project: projectSession });
+      setMutDest(next.destination);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  function mutationConfigChange(config: MutationConfig) {
+    const m = mutationRef.current;
+    if (!m) return;
+    try {
+      setMutation({ ...m, session: configureMutation(m.session, config) });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /** Con el origen obsoleto arma una sesión nueva desde el patrón vigente (nunca reutiliza la vieja). */
+  function mutationGenerate() {
+    const m = mutationRef.current;
+    if (!m) return;
+    const { current: project, sessionId: projectSession } = latest.current;
+    try {
+      let next = m.session;
+      if (m.project !== projectSession || !isCurrentSource(next, project, next.sessionId)) {
+        const fresh = openMutation(project, newId(), next.sourceKey);
+        try {
+          next = configureMutation(fresh, next.config);
+        } catch {
+          // El largo cambió y algún bloqueo quedó afuera: se conserva el resto de la configuración.
+          next = configureMutation(fresh, { ...next.config, locks: [] });
+          info("Bloqueos descartados: el patrón cambió");
+        }
+      }
+      setMutation({ session: generateMutation(next), project: projectSession });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  function mutationSelect(index: number | null) {
+    const m = mutationRef.current;
+    if (m) setMutation({ ...m, session: selectCandidate(m.session, index) });
+  }
+
+  /**
+   * El panel ya confirmó destino/sobrescritura. Se revalida con lo último (refs) y se escribe una sola
+   * entrada de historial; `applyMutation` vuelve a validar dentro del commit contra el proyecto vigente.
+   * Los tickets no se guardan: se arman y se consumen acá, así que cambiar el destino o deshacer no deja
+   * ninguno pendiente.
+   */
+  function mutationApply() {
+    const m = mutationRef.current;
+    if (!m) return;
+    const destination = mutDestRef.current;
+    const { current: project, sessionId: projectSession } = latest.current;
+    const s = m.session;
+    const valid = m.project === projectSession && isCurrentSource(s, project, s.sessionId);
+    const ticket = valid ? prepareApply(s, project, s.sessionId, destination) : null;
+    if (!ticket) {
+      fail(new Error(valid
+        ? `No se aplicó: la variante no cambia el patrón ${destination} o ya no es válida`
+        : "No se aplicó: el patrón cambió; volvé a generar"));
+      return;
+    }
+    commit((p) => applyMutation(s, ticket, p, s.sessionId) ?? p, `mutación del patrón ${destination}`);
+    discardMutation(destination);
+    synth.cue(PATTERN_KEYS.indexOf(destination));
+    setKey(destination);
+    setSel(null);
+    setScreen(null);
+    info(`MUTATE → ${destination}`);
+  }
 
   function setOpt<K extends keyof GenerateOptions>(k: K, v: GenerateOptions[K]) {
     commit((p) => ({ ...p, generator: { ...p.generator, [k]: v } }), "ajuste del generador");
@@ -444,12 +610,20 @@ export function App() {
 
   async function openNow(request: OpenRequest) {
     try {
+      // La exploración de MUTATE no sobrevive a otro proyecto: se descarta antes del reemplazo asíncrono.
+      discardMutation(key);
       const original = latest.current.current;
       if (!await session.open(request.project, request.target, () => latest.current.current === original, request.draft)) {
         setPendingOpen(request);
         setScreen("pending");
         return;
       }
+      // Abrir (archivo, borrador recuperado, banco local) corta la vista previa: stop y después clearAudition.
+      synth.stop();
+      synth.clearAudition();
+      setPlaying(false);
+      soundingIdRef.current = null;
+      setSoundingId(null);
       synth.cue(null);
       setKey("A");
       setSel(null);
@@ -640,6 +814,7 @@ export function App() {
   }
 
   function closeMenu() {
+    if (screen === "mutate") cancelMutation();
     if (screen === "import") setPendingSeq(null);
     if (screen === "pending") setPendingOpen(null);
     setSaveName(null);
@@ -648,6 +823,7 @@ export function App() {
 
   function backMenu() {
     if (screen === "root") return closeMenu();
+    if (screen === "mutate") cancelMutation();
     if (screen === "import") setPendingSeq(null);
     if (screen === "pending") setPendingOpen(null);
     setSaveName(null);
@@ -681,7 +857,7 @@ export function App() {
   function renderMenu() {
     if (!screen) return null;
     const titles: Record<Screen, string> = {
-      root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
+      root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, mutate: "MUTATE", file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
       import: "IMPORTAR .SEQ", pending: "SIN GUARDAR", about: "ACERCA DE",
       samples: "EJEMPLOS", guides: "GUÍAS", groove: "TEMPO Y SWING", fx: "EFECTOS",
     };
@@ -690,6 +866,7 @@ export function App() {
         {screen === "root" && <div class="m-sections"><div class="m-list">
           <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
           <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
+          <MenuItem label="MUTATE" sub={`Variantes de ${key} para escuchar antes de aplicar`} onClick={openMutate} />
           <MenuItem label="TEMPO Y SWING" sub={`${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`} onClick={() => setScreen("groove")} />
           <MenuItem label="EFECTOS" sub={`Delay ${current.tone.delayEnabled ? current.tone.delayDivision : "apagado"} · compresor ${current.tone.compEnabled ? "encendido" : "apagado"}`} onClick={() => setScreen("fx")} />
           <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq, .mid y .wav"} onClick={() => setScreen("file")} />
@@ -865,6 +1042,13 @@ export function App() {
           </details>}
           </div></div>
         </div>}
+
+        {screen === "mutate" && mutation && <MutationPanel session={mutation.session} sourceKey={mutation.session.sourceKey}
+          destination={mutDest} currentSourceValid={mutationValid} soundingId={soundingId} pendingAudition={playing && pendingAudition}
+          onSourceChange={mutationSourceChange} onConfigChange={mutationConfigChange} onGenerate={mutationGenerate}
+          onSelect={mutationSelect} onDestinationChange={setMutDest} onApply={mutationApply}
+          onCancel={() => { cancelMutation(); setScreen(null); }}
+          playing={playing} onTogglePlay={() => void togglePlay()} />}
 
         {screen === "midi" && <MidiPanel pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
           ccInput={ccInput} onCcInput={changeCcInput} onMessage={info} onError={fail} />}
