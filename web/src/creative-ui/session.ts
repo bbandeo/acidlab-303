@@ -3,7 +3,7 @@
 import { assessCandidate } from "../creative/constraints";
 import { generateCandidates } from "../creative/mutation";
 import { canonicalPatternKey, makeRecipe, validateRequest } from "../creative/random";
-import { presetPolicy, type MutationBatch, type MutationRequest } from "../creative/types";
+import { presetPolicy, type CreativePolicy, type LockField, type MutationBatch, type MutationRequest } from "../creative/types";
 import { cloneBank, clonePattern, type Pattern, type PatternKey } from "../domain";
 import type { Project } from "../project";
 
@@ -101,6 +101,81 @@ export function prepareApply(
     destinationKeyText,
     candidateIndex: selected,
   };
+}
+
+export interface MutationPanelState {
+  canApply: boolean;
+  candidateCount: number;
+  changedSteps: number[];
+  outsideScaleSteps: number[];
+  densityDelta: number;
+  /** Códigos estables del lote y del candidato elegido, sin repetir; la UI los traduce. */
+  warnings: string[];
+}
+
+/** Lo que muestra el panel. Aplicar igual vuelve a validar destino e identidad con `prepareApply`. */
+export function mutationPanelState(s: MutationSession, currentSourceValid: boolean): MutationPanelState {
+  const result = s.selected === null ? undefined : s.batch?.candidates[s.selected];
+  const changedSteps = result ? [...result.changedSteps] : [];
+  return {
+    canApply: currentSourceValid && !!result && changedSteps.length > 0,
+    candidateCount: s.batch?.candidates.length ?? 0,
+    changedSteps,
+    outsideScaleSteps: result ? [...result.exceptions.outsideScaleSteps] : [],
+    densityDelta: result?.exceptions.densityDelta ?? 0,
+    warnings: [...new Set([...s.batch?.warnings ?? [], ...result?.warnings ?? []])],
+  };
+}
+
+/** Id de audición inmutable: `sesión:generación:índice`, con `A` para el original. */
+export function auditionId(s: MutationSession, index: number | null): string {
+  return `${s.sessionId}:${s.generation}:${index ?? "A"}`;
+}
+
+/**
+ * Agrega o saca un bloqueo. El de paso completo no borra los de campo del mismo paso: al sacarlo,
+ * vuelven a valer los que estaban, sin devolver permisos que el usuario había quitado.
+ */
+export function toggleLock(config: MutationConfig, index: number, field: LockField): MutationConfig {
+  const has = config.locks.some((l) => l.index === index && l.field === field);
+  const locks = has
+    ? config.locks.filter((l) => l.index !== index || l.field !== field)
+    : [...config.locks, { index, field }];
+  return { ...config, locks: locks.map((l) => ({ ...l })) };
+}
+
+/** Otro origen es otra sesión: conserva la configuración salvo los bloqueos; el destino pasa al origen. */
+export function changeSource(
+  project: Project,
+  previous: MutationSession,
+  sessionId: string,
+  sourceKey: PatternKey,
+): { session: MutationSession; destination: PatternKey } {
+  const session = configureMutation(openMutation(project, sessionId, sourceKey), { ...previous.config, locks: [] });
+  return { session, destination: sourceKey };
+}
+
+/** Entero uint32 escrito solo con dígitos; cualquier otra cosa es `null`. */
+export function parseSeed(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,10}$/.test(trimmed)) return null;
+  const seed = Number(trimmed);
+  return seed <= 0xffffffff ? seed : null;
+}
+
+export const nextSeed = (seed: number) => (seed + 1) >>> 0;
+
+const PRESETS = ["strict", "experimental", "free"] as const;
+export type Preset = (typeof PRESETS)[number];
+
+/** Preset que coincide exactamente con la política (límites incluidos), o `null` si se tocó algo. */
+export function presetOf(policy: CreativePolicy): Preset | null {
+  const { harmony, density } = policy;
+  return PRESETS.find((p) => {
+    const preset = presetPolicy(p, harmony.tonic, harmony.scale);
+    return preset.harmony.mode === harmony.mode && preset.harmony.maxNewOutsideScale === harmony.maxNewOutsideScale &&
+      preset.density.mode === density.mode && preset.density.maxDelta === density.maxDelta;
+  }) ?? null;
 }
 
 /** Proyecto nuevo con solo el destino reemplazado, o `null` si el ticket quedó obsoleto. */

@@ -17,6 +17,7 @@ import {
   type MutationSession,
 } from "../src/creative-ui/session";
 import { cloneBank, type PatternKey } from "../src/domain";
+import { SCALES, type ScaleId } from "../src/generator";
 import { commitHistory, createHistory, createProject, moveHistory, projectText, type Project } from "../src/project";
 
 function explore(project = createProject()) {
@@ -197,5 +198,25 @@ describe("interacciones del panel sobre la sesión", () => {
     const experimental = presetPolicy("experimental", "C", "menor-natural");
     expect(presetOf({ ...experimental, density: { mode: "bounded", maxDelta: 3 } })).toBeNull();
     expect(presetOf({ ...experimental, density: { mode: "exact", maxDelta: 1 } })).toBeNull();
+  });
+  it("acepta límites 0..16, semillas uint32 y todas las escalas sin tocar el generador del proyecto", () => {
+    const project = createProject();
+    const before = JSON.stringify(project.generator);
+    const { open } = explore(project);
+    for (const limit of [0, 8, 16]) {
+      const policy = { harmony: { ...open.config.policy.harmony, mode: "bounded" as const, maxNewOutsideScale: limit }, density: { mode: "bounded" as const, maxDelta: limit } };
+      const s = configureMutation(open, { ...open.config, seed: 0xffffffff, policy });
+      expect(s.config.policy).toEqual(policy);
+      expect(s.config.seed).toBe(0xffffffff);
+    }
+    for (const bad of [-1, 17]) {
+      const policy = { ...open.config.policy, density: { mode: "bounded" as const, maxDelta: bad } };
+      expect(() => configureMutation(open, { ...open.config, policy })).toThrow();
+    }
+    for (const scale of Object.keys(SCALES) as ScaleId[]) {
+      const policy = presetPolicy("strict", "F", scale);
+      expect(configureMutation(open, { ...open.config, policy }).config.policy.harmony.scale).toBe(scale);
+    }
+    expect(JSON.stringify(project.generator)).toBe(before);
   });
 });
