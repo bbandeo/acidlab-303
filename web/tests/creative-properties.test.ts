@@ -299,13 +299,20 @@ describe("cobertura de las fixtures", () => {
 
 describe("propiedades sobre 1000 semillas", () => {
   const tally = { candidates: 0, empty: 0, insufficient: 0, tieLocked: 0, followedTies: 0, outside: 0, density: 0 };
+  // Candidatos con intensidad mayor que cero, por categoría de la fixture.
   const byMode = new Map<MutationMode, number>();
+  const byPolicy = new Map<number, number>();
+  const byIntensity = new Map<number, number>();
+  const byShape = new Map<Shape, number>();
+  const byLockSet = new Map<LockSet, number>();
+  const add = <K,>(counts: Map<K, number>, key: K, n: number) => counts.set(key, (counts.get(key) ?? 0) + n);
 
   it.each(BLOCKS)(
     "semillas %i a %i",
     (first, last) => {
       for (let seed = first; seed <= last; seed++) {
-        const req = deepFreeze(propertyFixture(seed));
+        const fixture = describeFixture(seed);
+        const req = deepFreeze(fixture.request);
         const context = `seed ${seed}`;
         const before = JSON.stringify(req);
         vi.mocked(assessCandidate).mockClear();
@@ -356,7 +363,11 @@ describe("propiedades sobre 1000 semillas", () => {
           tally.empty += Number(n === 0);
           tally.insufficient += Number(n > 0 && n < 4);
           tally.candidates += n;
-          byMode.set(req.mode, (byMode.get(req.mode) ?? 0) + n);
+          add(byMode, fixture.mode, n);
+          add(byPolicy, fixture.policyIndex, n);
+          add(byIntensity, fixture.intensity, n);
+          add(byShape, fixture.shape, n);
+          add(byLockSet, fixture.lockSet, n);
           const heard = refAudible(req.source, req.source.length);
           for (const c of batch.candidates) {
             const now = refAudible(c.pattern, req.source.length);
@@ -365,7 +376,10 @@ describe("propiedades sobre 1000 semillas", () => {
             );
             tally.tieLocked += Number(
               req.locks.some(
-                (l) => (l.field === "pitch" || l.field === "step") && req.source.steps[l.index]!.gate === "tie",
+                (l) =>
+                  (l.field === "pitch" || l.field === "step") &&
+                  l.index < req.source.length &&
+                  req.source.steps[l.index]!.gate === "tie",
               ),
             );
             tally.outside += Number(c.exceptions.outsideScaleSteps.length > 0);
@@ -379,8 +393,18 @@ describe("propiedades sobre 1000 semillas", () => {
 
   // Depende de los bloques anteriores: evita que las propiedades pasen sin candidatos que mirar.
   it("las propiedades se ejercitaron con candidatos reales en cada categoría", () => {
-    console.info("creative-properties", { ...tally, byMode: Object.fromEntries(byMode) });
+    const categories = { byMode, byPolicy, byIntensity, byShape, byLockSet };
+    console.info("creative-properties", {
+      ...tally,
+      ...Object.fromEntries(Object.entries(categories).map(([name, counts]) => [name, Object.fromEntries(counts)])),
+    });
     for (const mode of MODES) expect(byMode.get(mode), mode).toBeGreaterThan(0);
+    for (const i of POLICIES.keys()) expect(byPolicy.get(i), `policy ${i}`).toBeGreaterThan(0);
+    for (const i of INTENSITIES.filter((v) => v > 0)) expect(byIntensity.get(i), `intensity ${i}`).toBeGreaterThan(0);
+    for (const shape of SHAPES) expect(byShape.get(shape), shape).toBeGreaterThan(0);
+    // `all-step` no deja nada por editar: es la única categoría vacía por construcción.
+    for (const set of LOCK_SETS.filter((l) => l !== "all-step")) expect(byLockSet.get(set), set).toBeGreaterThan(0);
+    expect(byLockSet.get("all-step"), "all-step").toBe(0);
     for (const [name, count] of Object.entries(tally)) expect(count, name).toBeGreaterThan(0);
   });
 });
