@@ -23,7 +23,7 @@ import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, Value
 import { MutationPanel } from "./creative-ui/mutation-panel";
 import {
   applyMutation, auditionTarget, changeSource, configureMutation, generateMutation, isCurrentSource, openMutation,
-  prepareApply, selectCandidate, type MutationConfig, type MutationSession,
+  prepareApply, projectRevision, selectCandidate, type MutationConfig, type MutationSession,
 } from "./creative-ui/session";
 import { version } from "../package.json";
 
@@ -178,6 +178,11 @@ export function App() {
   const [soundingId, setSoundingId] = useState<string | null>(null);
   const [pendingAudition, setPendingAudition] = useState(false);
   const requestedId = useRef<string | null>(null);
+  /**
+   * Hay una audición de MUTATE pedida o sonando: se prende con cada `setAudition` con candidato y se apaga
+   * con `clearAudition` o cuando, sin nada pedido, vuelve a sonar (o se detiene) el patrón normal.
+   */
+  const auditionActive = useRef(false);
   const soundingIdRef = useRef<string | null>(null);
   const mutationValid = !!mutation && mutation.project === sessionId && isCurrentSource(mutation.session, current, mutation.session.sessionId);
 
@@ -202,7 +207,10 @@ export function App() {
   const redo = history.future.at(-1)?.label;
 
   useEffect(() => {
-    synth.onStep = (step, pattern) => setPlayAt({ step, pattern });
+    synth.onStep = (step, pattern) => {
+      if (requestedId.current === null) auditionActive.current = false;
+      setPlayAt({ step, pattern });
+    };
     synth.onAuditionStep = (_, id) => {
       soundingIdRef.current = id;
       setSoundingId(id);
@@ -212,6 +220,7 @@ export function App() {
     return () => {
       synth.stop();
       synth.clearAudition();
+      auditionActive.current = false;
     };
   }, [synth]);
 
@@ -224,6 +233,8 @@ export function App() {
     const id = target?.id ?? null;
     synth.setAudition(target, PATTERN_KEYS.indexOf(key));
     requestedId.current = id;
+    if (target) auditionActive.current = true;
+    else if (!synth.playing) auditionActive.current = false;
     setPendingAudition(synth.playing && id !== soundingIdRef.current);
     // soundingId se lee por ref: que suene lo pedido no vuelve a pedirlo.
   }, [mutSession?.sessionId, mutSession?.generation, mutSession?.selected, mutationValid, key, synth]);
@@ -337,6 +348,8 @@ export function App() {
     setMutation(null);
     synth.setAudition(null, PATTERN_KEYS.indexOf(returnKey));
     requestedId.current = null;
+    // Detenido no queda nada pedido ni sonando; sonando, la vuelta entra en el próximo límite (ver onStep).
+    if (!synth.playing) auditionActive.current = false;
     setPendingAudition(false);
   }
 
@@ -618,12 +631,16 @@ export function App() {
         setScreen("pending");
         return;
       }
-      // Abrir (archivo, borrador recuperado, banco local) corta la vista previa: stop y después clearAudition.
-      synth.stop();
-      synth.clearAudition();
-      setPlaying(false);
-      soundingIdRef.current = null;
-      setSoundingId(null);
+      // Abrir (archivo, borrador recuperado, banco local) corta la vista previa si había una: stop y después
+      // clearAudition. Sin audición de MUTATE, la reproducción normal sigue como siempre.
+      if (auditionActive.current) {
+        synth.stop();
+        synth.clearAudition();
+        auditionActive.current = false;
+        setPlaying(false);
+        soundingIdRef.current = null;
+        setSoundingId(null);
+      }
       synth.cue(null);
       setKey("A");
       setSel(null);
@@ -1044,7 +1061,7 @@ export function App() {
         </div>}
 
         {screen === "mutate" && mutation && <MutationPanel session={mutation.session} sourceKey={mutation.session.sourceKey}
-          destination={mutDest} currentSourceValid={mutationValid} soundingId={soundingId} pendingAudition={playing && pendingAudition}
+          destination={mutDest} currentSourceValid={mutationValid} soundingId={soundingId} pendingAudition={playing && pendingAudition} revision={projectRevision(current)}
           onSourceChange={mutationSourceChange} onConfigChange={mutationConfigChange} onGenerate={mutationGenerate}
           onSelect={mutationSelect} onDestinationChange={setMutDest} onApply={mutationApply}
           onCancel={() => { cancelMutation(); setScreen(null); }}

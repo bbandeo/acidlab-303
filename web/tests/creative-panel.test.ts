@@ -3,6 +3,8 @@ import { presetPolicy } from "../src/creative/types";
 import {
   auditionId,
   auditionTarget,
+  confirmationKey,
+  projectRevision,
   changeSource,
   configureMutation,
   generateMutation,
@@ -287,5 +289,26 @@ describe("ruta de audición del panel", () => {
     expect(auditionTarget(selectCandidate(generated, 99), true)).toBeNull();
     // Elegir qué escuchar no toca el proyecto.
     expect(projectText(project)).toBe(before);
+  });
+});
+
+describe("confirmación de destino y movimientos del historial", () => {
+  it("projectRevision: mismo objeto, misma revisión; cada proyecto nuevo (edición, deshacer, rehacer) otra", () => {
+    const project = createProject();
+    const changed = edited(project, "B");
+    let history = commitHistory(createHistory(project), changed, "edición");
+    expect(projectRevision(project)).toBe(projectRevision(project));
+    expect(projectRevision(changed)).not.toBe(projectRevision(project));
+    const atConfirm = projectRevision(history.current);
+    history = moveHistory(history, "undo");
+    expect(projectRevision(history.current)).not.toBe(atConfirm);
+  });
+
+  it("confirmationKey cambia con la generación y con la revisión del proyecto", () => {
+    const { project, generated, chosen } = explore();
+    const rev = projectRevision(project);
+    expect(confirmationKey(chosen, rev)).toBe(confirmationKey(selectCandidate(chosen, 1), rev));
+    expect(confirmationKey(chosen, rev)).not.toBe(confirmationKey(chosen, projectRevision(edited(project, "B"))));
+    expect(confirmationKey(generateMutation(generated), rev)).not.toBe(confirmationKey(generated, rev));
   });
 });

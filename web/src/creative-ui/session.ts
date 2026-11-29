@@ -133,6 +133,24 @@ export function auditionId(s: MutationSession, index: number | null): string {
   return `${s.sessionId}:${s.generation}:${index ?? "A"}`;
 }
 
+const revisions = new WeakMap<Project, number>();
+let lastRevision = 0;
+
+/** Número estable por objeto de proyecto: cualquier commit, deshacer o rehacer da otro objeto y otra revisión. */
+export function projectRevision(project: Project): number {
+  let revision = revisions.get(project);
+  if (revision === undefined) revisions.set(project, (revision = ++lastRevision));
+  return revision;
+}
+
+/**
+ * Clave de la confirmación de destino: vale solo para este lote y esta revisión del proyecto. Si el
+ * proyecto cambia (edición, deshacer, rehacer), la hoja abierta deja de valer y hay que confirmar de nuevo.
+ */
+export function confirmationKey(s: MutationSession, revision: number): string {
+  return `${s.sessionId}:${s.generation}@${revision}`;
+}
+
 /**
  * Qué pedirle a `synth.setAudition` para la selección vigente: el original (id `…:A`) o el candidato elegido.
  * `null` si el origen quedó obsoleto o la selección no existe: entonces se vuelve al patrón normal.

@@ -10,6 +10,7 @@ import { SCALES, type ScaleId } from "../generator";
 import { Knob } from "../panel/knob";
 import {
   applyBlockReason,
+  confirmationKey,
   lockPadState,
   mutationPanelState,
   nextSeed,
@@ -45,6 +46,11 @@ export interface MutationPanelProps {
   /** Transporte existente (PLAY/STOP del panel). Sin estas dos props no se dibuja el botón. */
   playing?: boolean;
   onTogglePlay?: () => void;
+  /**
+   * Revisión del proyecto vigente (`projectRevision`). Si cambia con la hoja de destino abierta (edición,
+   * deshacer, rehacer), la hoja se cierra: lo confirmado era otro estado del proyecto.
+   */
+  revision?: number;
 }
 
 type View = "explore" | "locks" | "advanced";
@@ -191,7 +197,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const {
     session, sourceKey, destination, currentSourceValid, soundingId, pendingAudition,
     onSourceChange, onConfigChange, onGenerate, onSelect, onDestinationChange, onApply, onCancel,
-    playing, onTogglePlay,
+    playing, onTogglePlay, revision = 0,
   } = props;
   const { config, source, batch, selected } = session;
   const state = mutationPanelState(session, currentSourceValid);
@@ -209,7 +215,8 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   // La hoja de destino y la última variante elegida valen solo para el lote en el que se abrieron.
   const [sheetKey, setSheetKey] = useState<string | null>(null);
   const [lastPick, setLastPick] = useState<{ key: string; index: number } | null>(null);
-  const sheet = sheetKey === genKey && !!chosen;
+  const confirmKey = confirmationKey(session, revision);
+  const sheet = sheetKey === confirmKey && !!chosen;
 
   const ids = useId();
   const primaryRef = useRef<HTMLButtonElement>(null);
@@ -225,6 +232,15 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   useEffect(() => {
     if (sheet) sheetFirstRef.current?.focus();
   }, [sheet]);
+  // Otro estado del proyecto anula la confirmación pendiente; no reaparece aunque se vuelva atrás.
+  const openedAt = useRef(revision);
+  useEffect(() => {
+    if (openedAt.current === revision) return;
+    openedAt.current = revision;
+    if (sheetKey === null) return;
+    setSheetKey(null);
+    primaryRef.current?.focus();
+  }, [revision]);
 
   const setConfig = (patch: Partial<MutationConfig>) => onConfigChange({ ...config, ...patch });
   const setPolicy = (policy: CreativePolicy) => setConfig({ policy });
@@ -540,7 +556,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
           <button type="button" class="mut-key" onClick={onCancel}>CANCELAR</button>
           <button type="button" ref={primaryRef} class="mut-primary"
             disabled={canOpenApply && !state.canApply} aria-describedby={`${ids}-why`}
-            onClick={() => (canOpenApply ? setSheetKey(genKey) : onGenerate())}>{primaryLabel}</button>
+            onClick={() => (canOpenApply ? setSheetKey(confirmKey) : onGenerate())}>{primaryLabel}</button>
         </div>
         <div class="mut-why" id={`${ids}-why`}>{canOpenApply ? blockReason ?? "" : ""}</div>
         <div class={previewing && currentSourceValid ? "mut-status preview" : !currentSourceValid ? "mut-status stale" : "mut-status"}
