@@ -390,13 +390,7 @@ export function App() {
       let next = m.session;
       if (m.project !== projectSession || !isCurrentSource(next, project, next.sessionId)) {
         const fresh = openMutation(project, newId(), next.sourceKey);
-        try {
-          next = configureMutation(fresh, next.config);
-        } catch {
-          // El largo cambió y algún bloqueo quedó afuera: se conserva el resto de la configuración.
-          next = configureMutation(fresh, { ...next.config, locks: [] });
-          info("Bloqueos descartados: el patrón cambió");
-        }
+        next = configureMutation(fresh, next.config);
       }
       setMutation({ session: generateMutation(next), project: projectSession });
     } catch (e) {
@@ -422,7 +416,14 @@ export function App() {
     const { current: project, sessionId: projectSession } = latest.current;
     const s = m.session;
     const valid = m.project === projectSession && isCurrentSource(s, project, s.sessionId);
-    const ticket = valid ? prepareApply(s, project, s.sessionId, destination) : null;
+    let ticket: ReturnType<typeof prepareApply> = null;
+    if (valid) {
+      try {
+        ticket = prepareApply(s, project, s.sessionId, destination);
+      } catch {
+        ticket = null; // makeRecipe puede lanzar: se trata como un apply rechazado
+      }
+    }
     if (!ticket) {
       fail(new Error(valid
         ? `No se aplicó: la variante no cambia el patrón ${destination} o ya no es válida`

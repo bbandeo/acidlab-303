@@ -1,7 +1,7 @@
 # Verificación A1 - Intelligent Pattern Mutation (v0.3.0 candidato)
 
 - Rama: `feature/creative-lab-a1`. Fuente probada: `b7350a6` (código idéntico al commit de documentación que lo sigue; el commit de docs/versión no cambia código, solo `package.json`/lock, README, CHANGELOG y docs).
-- Base: `b124dcf`. Archivos cambiados respecto de la base: solo `web/` (sin Python ni contrato), más estos documentos.
+- Base: `b124dcf`. Archivos cambiados respecto de la base: solo `web/` (sin Python ni contrato), más `README.md`, `CHANGELOG.md` y estos documentos.
 - Máquina: Intel Core Processor (Broadwell), 4 vCPU, Linux 5.15, Node v26.7.0, Google Chrome 158.0.8127.88 headless.
 - Veredicto: **candidato pendiente**. AC12 BLOCKED (falta Android físico de referencia); verificación offline física BLOCKED (parcial en headless).
 
@@ -70,3 +70,7 @@ Evidencia T7 (`.superpowers/sdd/2026-11-28-a1-pattern-mutation-plan/task-7-verif
 ## Publicación (instrucciones para el operador, no autorización)
 
 Tag verificado ausente (`git tag -l v0.3.0` vacío; `git ls-remote --tags origin v0.3.0` vacío). Tras PR aprobado, merge y cierre de los bloqueos: `git tag -a v0.3.0 -m "AcidLab-303 v0.3.0 - Intelligent Pattern Mutation"` sobre el commit aprobado de main, push del tag, `gh release create v0.3.0 --verify-tag --draft --notes-file docs/releases/v0.3.0.md`, revisar artefactos y publicar.
+
+## Addendum: fix-wave de la revisión final
+
+Un commit posterior a `a9091fd` (`fix(release): disclose SEQ limits and harden MUTATE apply guard`) documenta los límites del `.seq` (README y notas v0.3.0), quita un fallback muerto de bloqueos en `mutationGenerate` y protege `prepareApply` con try/catch en `mutationApply`; no toca codec, generate(), DSP ni el motor. Gate desde `web/`: typecheck exit 0, lint exit 0, `npm test` exit 0 (26 archivos, 566 passed / 2 skipped), build exit 0. Los bloqueos AC12 y offline físico siguen abiertos.

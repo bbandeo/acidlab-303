@@ -95,6 +95,7 @@ npm run preview    # sirve dist/ en http://localhost:4173
 - *Tolerancia fuera de escala:* se cuentan solo los ataques nuevos, o con otro pitch, que caen fuera de la escala elegida; Strict admite 0 y Experimental hasta 2. Una nota que ya estaba fuera de escala y no cambió no cuenta.
 - Project y Bank v1 no cambian. Los candidatos son transitorios y no se guardan; Aplicar es una sola acción de historial (deshacer/rehacer).
 - `.seq`/SysEx: solo se verifica el formato. No hay validación directa con un TD-3; la transferencia real queda fuera de A1.
+- Límite del `.seq`: un `tie` inicial (MUTATE en modo ritmo puede crearlo) se guarda como `tie` C/0, y los datos ocultos de pasos en silencio o ligados no sobreviven al guardar/abrir `.seq`. El loop suena igual; solo cambian los campos guardados.
 - Benchmark de desarrollo: `npm run dev` y abrir `/creative-benchmark.html` (no entra en `npm run build`).
 
 **Calidad.** Desde `web/`, ejecutá `npm run typecheck && npm run lint && npm test && npm run build`. Los tests comparan el códec TypeScript byte a byte con `.seq` reales. Con `.venv` en la raíz del repositorio también lo comparan en vivo con `td3 export` y `td3 validate`.
