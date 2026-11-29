@@ -2,6 +2,13 @@
 
 Formato inspirado en Keep a Changelog. Lo mantiene release-please (`release-please-config.json`, paquete `web/`).
 
+## [0.3.0](https://github.com/bbandeo/acidlab-303/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### Features
+
+* Creative Lab A1 — Intelligent Pattern Mutation (v0.3.0 candidato) ([#6](https://github.com/bbandeo/acidlab-303/issues/6)) ([6222925](https://github.com/bbandeo/acidlab-303/commit/6222925bc16608c5fab0262f37a7367c178cff5c))
+
 ## [Unreleased]
 
 ## [0.2.0]
