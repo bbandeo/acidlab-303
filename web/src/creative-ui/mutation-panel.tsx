@@ -220,6 +220,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
 
   const ids = useId();
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const sheetFirstRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -232,6 +233,20 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   useEffect(() => {
     if (sheet) sheetFirstRef.current?.focus();
   }, [sheet]);
+  // Foco pedido para después del render: recién ahí el dock dejó de ser `inert` y el botón principal
+  // ya tiene su estado nuevo. Si el principal quedó deshabilitado (tras GENERAR), va a la tarjeta A.
+  const focusNext = useRef<"primary" | "cards" | null>(null);
+  useEffect(() => {
+    const want = focusNext.current;
+    if (!want) return;
+    focusNext.current = null;
+    const primary = primaryRef.current;
+    const usable = primary && !primary.disabled ? primary : null;
+    if (want === "cards" && usable && document.activeElement === usable) return;
+    const card = rootRef.current?.querySelector<HTMLElement>(".mut-card");
+    const scroll = rootRef.current?.querySelector<HTMLElement>(".mut-scroll");
+    (want === "primary" ? usable ?? card ?? scroll : card ?? usable ?? scroll)?.focus();
+  });
   // Otro estado del proyecto anula la confirmación pendiente; no reaparece aunque se vuelva atrás.
   const openedAt = useRef(revision);
   useEffect(() => {
@@ -239,7 +254,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
     openedAt.current = revision;
     if (sheetKey === null) return;
     setSheetKey(null);
-    primaryRef.current?.focus();
+    focusNext.current = "primary";
   }, [revision]);
 
   const setConfig = (patch: Partial<MutationConfig>) => onConfigChange({ ...config, ...patch });
@@ -274,8 +289,22 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
 
   function closeSheet() {
     setSheetKey(null);
-    primaryRef.current?.focus();
+    focusNext.current = "primary";
   }
+
+  // Escape con el foco perdido en <body> (fuera de todo control) también sale: la hoja primero.
+  const escape = useRef(() => {});
+  escape.current = () => (sheet ? closeSheet() : onCancel());
+  useEffect(() => {
+    const onDocumentKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.target !== document.body && e.target !== document.documentElement) return;
+      e.preventDefault();
+      escape.current();
+    };
+    document.addEventListener("keydown", onDocumentKey);
+    return () => document.removeEventListener("keydown", onDocumentKey);
+  }, []);
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
@@ -502,7 +531,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const selLabel = variantLabel(selected);
 
   return (
-    <div class="mut" onKeyDown={onKeyDown}>
+    <div class="mut" ref={rootRef} onKeyDown={onKeyDown}>
       <div class="mut-top" inert={sheet}>
         <div class="mut-hero">
           <div class="mut-lcd">
@@ -556,7 +585,11 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
           <button type="button" class="mut-key" onClick={onCancel}>CANCELAR</button>
           <button type="button" ref={primaryRef} class="mut-primary"
             disabled={canOpenApply && !state.canApply} aria-describedby={`${ids}-why`}
-            onClick={() => (canOpenApply ? setSheetKey(confirmKey) : onGenerate())}>{primaryLabel}</button>
+            onClick={() => {
+              if (canOpenApply) return setSheetKey(confirmKey);
+              focusNext.current = "cards";
+              onGenerate();
+            }}>{primaryLabel}</button>
         </div>
         <div class="mut-why" id={`${ids}-why`}>{canOpenApply ? blockReason ?? "" : ""}</div>
         <div class={previewing && currentSourceValid ? "mut-status preview" : !currentSourceValid ? "mut-status stale" : "mut-status"}
