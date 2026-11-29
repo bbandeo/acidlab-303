@@ -1,0 +1,201 @@
+import { describe, expect, it } from "vitest";
+import { presetPolicy } from "../src/creative/types";
+import {
+  auditionId,
+  changeSource,
+  configureMutation,
+  generateMutation,
+  isCurrentSource,
+  mutationPanelState,
+  nextSeed,
+  openMutation,
+  parseSeed,
+  prepareApply,
+  presetOf,
+  selectCandidate,
+  toggleLock,
+  type MutationSession,
+} from "../src/creative-ui/session";
+import { cloneBank, type PatternKey } from "../src/domain";
+import { commitHistory, createHistory, createProject, moveHistory, projectText, type Project } from "../src/project";
+
+function explore(project = createProject()) {
+  const open = openMutation(project, "session-1", "A");
+  const generated = generateMutation(open);
+  const chosen = selectCandidate(generated, 0);
+  return { project, open, generated, chosen };
+}
+
+function edited(project: Project, key: PatternKey, index = 0): Project {
+  const bank = cloneBank(project.bank);
+  const step = bank.patterns[key].steps[index]!;
+  step.accent = !step.accent;
+  return { ...project, bank };
+}
+
+/** Primer candidato, entre semillas fijas, que usa a la vez excepción armónica y de densidad. */
+function withExceptions(project: Project): MutationSession {
+  const open = openMutation(project, "session-1", "A");
+  const policy = presetPolicy("experimental", project.generator.tonic, project.generator.scale);
+  for (let seed = 1; seed <= 300; seed++) {
+    const s = generateMutation(configureMutation(open, { ...open.config, seed, intensity: 50, policy }));
+    const index = s.batch!.candidates.findIndex(
+      (c) => c.exceptions.outsideScaleSteps.length > 0 && c.exceptions.densityDelta !== 0,
+    );
+    if (index >= 0) return selectCandidate(s, index);
+  }
+  throw new Error("ninguna semilla produjo excepciones");
+}
+
+describe("mutationPanelState", () => {
+  it("sin lote no hay candidatos ni nada para aplicar", () => {
+    const { open } = explore();
+    expect(mutationPanelState(open, true).canApply).toBe(false);
+    expect(mutationPanelState(open, true)).toEqual({
+      canApply: false,
+      candidateCount: 0,
+      changedSteps: [],
+      outsideScaleSteps: [],
+      densityDelta: 0,
+      warnings: [],
+    });
+  });
+
+  it("un candidato vigente con cambios se puede aplicar y muestra su resultado", () => {
+    const { chosen } = explore();
+    expect(mutationPanelState(chosen, true).canApply).toBe(true);
+    expect(mutationPanelState(chosen, true).changedSteps).toEqual(chosen.batch!.candidates[0]!.changedSteps);
+    expect(mutationPanelState(chosen, true).outsideScaleSteps).toEqual(chosen.batch!.candidates[0]!.exceptions.outsideScaleSteps);
+    expect(mutationPanelState(chosen, true).densityDelta).toBe(chosen.batch!.candidates[0]!.exceptions.densityDelta);
+    expect(mutationPanelState(chosen, true).candidateCount).toBe(chosen.batch!.candidates.length);
+    expect(mutationPanelState(chosen, true).changedSteps.length).toBeGreaterThan(0);
+  });
+
+  it("origen obsoleto, original elegido o índice inválido no se aplican", () => {
+    const { chosen, generated } = explore();
+    expect(mutationPanelState(chosen, false).canApply).toBe(false);
+    expect(mutationPanelState(selectCandidate(chosen, null), true).canApply).toBe(false);
+    expect(mutationPanelState(selectCandidate(chosen, null), true)).toMatchObject({ changedSteps: [], densityDelta: 0 });
+    expect(mutationPanelState(generated, true).canApply).toBe(false);
+    expect(mutationPanelState(selectCandidate(chosen, 9), true)).toMatchObject({ canApply: false, changedSteps: [] });
+    // Obsoleto sigue mostrando lo elegido, pero no deja aplicarlo.
+    expect(mutationPanelState(chosen, false).changedSteps).toEqual(chosen.batch!.candidates[0]!.changedSteps);
+  });
+
+  it("intensidad cero muestra la identidad sin permitir aplicarla", () => {
+    const { open } = explore();
+    const zero = selectCandidate(generateMutation(configureMutation(open, { ...open.config, intensity: 0 })), 0);
+    expect(mutationPanelState(zero, true)).toEqual({
+      canApply: false,
+      candidateCount: 1,
+      changedSteps: [],
+      outsideScaleSteps: [],
+      densityDelta: 0,
+      warnings: [],
+    });
+  });
+
+  it("muestra posiciones fuera de escala y delta de densidad con signo, dentro de los límites", () => {
+    const s = withExceptions(createProject());
+    const result = s.batch!.candidates[s.selected!]!;
+    const state = mutationPanelState(s, true);
+    expect(state.outsideScaleSteps).toEqual(result.exceptions.outsideScaleSteps);
+    expect(state.densityDelta).toBe(result.exceptions.densityDelta);
+    expect(state.outsideScaleSteps.length).toBeGreaterThan(0);
+    expect(state.outsideScaleSteps.length).toBeLessThanOrEqual(2);
+    expect(Math.abs(state.densityDelta)).toBe(1);
+    expect(state.canApply).toBe(true);
+  });
+
+  it("conserva los avisos de pocas variantes", () => {
+    const { open } = explore();
+    const locks = Array.from({ length: 16 }, (_, index) => ({ index, field: "step" as const }));
+    const locked = generateMutation(configureMutation(open, { ...open.config, locks }));
+    expect(locked.batch!.warnings).toEqual(["ALL_LOCKED", "NO_VIABLE_CANDIDATE", "INSUFFICIENT_VARIANTS"]);
+    expect(mutationPanelState(locked, true)).toMatchObject({
+      canApply: false,
+      candidateCount: 0,
+      warnings: ["ALL_LOCKED", "NO_VIABLE_CANDIDATE", "INSUFFICIENT_VARIANTS"],
+    });
+    // Elegido un candidato, sus avisos se suman sin repetir los del lote.
+    const { chosen } = explore();
+    const first = chosen.batch!.candidates[0]!;
+    const warned: MutationSession = {
+      ...chosen,
+      batch: { ...chosen.batch!, warnings: ["INSUFFICIENT_VARIANTS"], candidates: [{ ...first, warnings: ["INSUFFICIENT_VARIANTS", "X"] }] },
+    };
+    expect(mutationPanelState(warned, true).warnings).toEqual(["INSUFFICIENT_VARIANTS", "X"]);
+  });
+});
+
+describe("interacciones del panel sobre la sesión", () => {
+  it("bloquear un campo o un paso invalida el lote; el paso no borra los campos de abajo", () => {
+    const { chosen } = explore();
+    const pitch = toggleLock(chosen.config, 3, "pitch");
+    expect(pitch.locks).toEqual([{ index: 3, field: "pitch" }]);
+    expect(chosen.config.locks).toEqual([]);
+    expect(configureMutation(chosen, pitch)).toMatchObject({ batch: null, selected: null, generation: chosen.generation + 1 });
+
+    const step = toggleLock(pitch, 3, "step");
+    expect(step.locks).toEqual([{ index: 3, field: "pitch" }, { index: 3, field: "step" }]);
+    // Desbloquear el paso no devuelve el permiso de pitch que el usuario había sacado.
+    expect(toggleLock(step, 3, "step").locks).toEqual([{ index: 3, field: "pitch" }]);
+    expect(toggleLock(pitch, 3, "pitch").locks).toEqual([]);
+    expect(configureMutation(chosen, { ...chosen.config, mode: "rhythm" }).batch).toBeNull();
+  });
+
+  it("cambiar el origen abre otra sesión: sin bloqueos ni candidato, destino en el nuevo origen", () => {
+    const project = createProject();
+    const { chosen } = explore(project);
+    const locked = generateMutation(configureMutation(chosen, { ...toggleLock(chosen.config, 2, "gate"), intensity: 60 }));
+    const { session, destination } = changeSource(project, selectCandidate(locked, 0), "session-2", "C");
+    expect(destination).toBe("C");
+    expect(session).toMatchObject({ sessionId: "session-2", sourceKey: "C", batch: null, selected: null });
+    expect(session.source).toEqual(project.bank.patterns.C);
+    expect(session.config).toEqual({ ...locked.config, locks: [] });
+  });
+
+  it("editar el origen o deshacer deja el candidato obsoleto; volver al mismo estado lo revalida", () => {
+    const project = createProject();
+    const { chosen } = explore(project);
+    let history = createHistory(project);
+    history = commitHistory(history, edited(project, "A"), "edición del paso 1");
+    expect(isCurrentSource(chosen, history.current, "session-1")).toBe(false);
+    expect(mutationPanelState(chosen, isCurrentSource(chosen, history.current, "session-1")).canApply).toBe(false);
+    expect(prepareApply(chosen, history.current, "session-1", "A")).toBeNull();
+    history = moveHistory(history, "undo");
+    expect(isCurrentSource(chosen, history.current, "session-1")).toBe(true);
+    expect(mutationPanelState(chosen, true).canApply).toBe(true);
+  });
+
+  it("escuchar candidatos no toca el proyecto; cada candidato tiene un id inmutable", () => {
+    const project = createProject();
+    const before = projectText(project);
+    const { open, generated, chosen } = explore(project);
+    expect(auditionId(chosen, 0)).toBe(`session-1:${chosen.generation}:0`);
+    expect(auditionId(chosen, null)).toBe(`session-1:${chosen.generation}:A`);
+    const regenerated = generateMutation(chosen);
+    expect(auditionId(regenerated, 0)).not.toBe(auditionId(chosen, 0));
+    expect(auditionId(open, null)).not.toBe(auditionId(generated, null));
+    for (const index of [null, 0, 1, 2, 3]) selectCandidate(generated, index);
+    expect(projectText(project)).toBe(before);
+  });
+
+  it("semilla uint32 validada y siguiente semilla con vuelta", () => {
+    expect(parseSeed("42")).toBe(42);
+    expect(parseSeed(" 7 ")).toBe(7);
+    expect(parseSeed("4294967295")).toBe(4294967295);
+    for (const text of ["4294967296", "-1", "1.5", "", "1e3", "abc", "0x10"]) expect(parseSeed(text)).toBeNull();
+    expect(nextSeed(41)).toBe(42);
+    expect(nextSeed(4294967295)).toBe(0);
+  });
+
+  it("reconoce el preset de la política y nada si se tocó un límite", () => {
+    for (const preset of ["strict", "experimental", "free"] as const) {
+      expect(presetOf(presetPolicy(preset, "D", "frigio"))).toBe(preset);
+    }
+    const experimental = presetPolicy("experimental", "C", "menor-natural");
+    expect(presetOf({ ...experimental, density: { mode: "bounded", maxDelta: 3 } })).toBeNull();
+    expect(presetOf({ ...experimental, density: { mode: "exact", maxDelta: 1 } })).toBeNull();
+  });
+});
