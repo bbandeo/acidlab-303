@@ -4,6 +4,7 @@
 // Scheduler con look-ahead ("A Tale of Two Clocks"): el timer solo agenda; el reloj es AudioContext.
 // El render a archivo usa el mismo grafo y el mismo agendado sobre un OfflineAudioContext.
 
+import { atPatternBoundary, requestAudition, returnSlot, type AuditionRoute, type AuditionTarget } from "./creative-ui/audition-route";
 import { semitone, type Pattern, type Step } from "./domain";
 import { AMP_RELEASE_S } from "./dsp/envelopes";
 import { FILTER_CEILING_HZ, VCA_BASE, VOICE_PROCESSOR, type VoiceMessage, type VoiceParams } from "./dsp/voice";
@@ -220,6 +221,13 @@ export interface Position {
   i: number;
 }
 
+/** Posición agendada: fuera de la audición `audition` es null; en ella, `pi` es el casillero de vuelta. */
+interface Scheduled extends Position {
+  audition: AuditionTarget | null;
+}
+
+const NO_AUDITION: AuditionRoute = { active: null, pending: null };
+
 /**
  * Paso que sigue a `i` en el patrón `pi`. Al terminar el loop entra `cue` (el patrón en cola)
  * y, si no hay ninguno, el siguiente de la cadena.
@@ -285,7 +293,13 @@ export class AcidSynth {
   private gateClose: { at: number; release: number } | null = null;
   private tempo = 128;
   /** Próximo paso a agendar. */
-  private position: Position = { pi: 0, i: 0 };
+  private position: Scheduled = { pi: 0, i: 0, audition: null };
+  private route = NO_AUDITION;
+  /** Último candidato pedido: con él arranca la próxima reproducción. */
+  private desired: AuditionTarget | null = null;
+  private returnIndex = 0;
+  /** Se avisó un paso de audición y falta avisar que dejó de sonar. */
+  private auditionShown = false;
   private cued: number | null = null;
   /** Patrón que está sonando: va atrás de `position` por lo que se agenda por adelantado. */
   private sounding: number | null = null;
@@ -305,6 +319,8 @@ export class AcidSynth {
   rhythm = { kick: false, hats: false };
   /** Paso y patrón que están sonando; (-1, -1) al detenerse. */
   onStep: (i: number, pi: number) => void = () => {};
+  /** Paso de la audición que está sonando; (-1, null) cuando deja de sonar. */
+  onAuditionStep: (step: number, id: string | null) => void = () => {};
 
   get bpm(): number {
     return this.tempo;
@@ -374,6 +390,41 @@ export class AcidSynth {
   cue(pi: number | null): void {
     // Elegir el que está sonando, o el que ya tiene agendada la entrada, anula la cola sin repetirlo.
     this.cued = pi === this.sounding || pi === this.position.pi ? null : pi;
+  }
+
+  /**
+   * Pide escuchar una copia de `target` o, con `null`, volver al patrón `returnIndex` (0–3). Sonando,
+   * cambia en el próximo límite de patrón sin decidir; detenido, vale para el próximo `start`.
+   * No escribe en `patterns`.
+   */
+  setAudition(target: AuditionTarget | null, returnIndex: number): void {
+    const route = requestAudition(this.route, target, returnIndex);
+    this.desired = target && route.pending?.kind === "audition" ? route.pending.target : null;
+    this.returnIndex = returnSlot(returnIndex);
+    if (this.playing) this.route = route;
+  }
+
+  /** Olvida la audición pedida y la que suena: al abrir un proyecto o desmontar, después de `stop`. */
+  clearAudition(): void {
+    this.desired = null;
+    this.dropAudition();
+  }
+
+  private dropAudition(): void {
+    this.route = NO_AUDITION;
+    if (this.position.audition) this.position = { pi: this.returnIndex, i: 0, audition: null };
+    this.hideAudition();
+  }
+
+  private hideAudition(): void {
+    if (!this.auditionShown) return;
+    this.auditionShown = false;
+    this.onAuditionStep(-1, null);
+  }
+
+  /** Patrón de la posición por agendar: la copia en audición o el vigente de A–D. */
+  private get scheduledPattern(): Pattern {
+    return this.position.audition?.pattern ?? this.patterns[this.position.pi]!;
   }
 
   setTone(tone: Tone): void {
@@ -666,9 +717,11 @@ export class AcidSynth {
     await this.ready;
     await resumed;
     if (this.startToken !== token) return;
-    this.position = { pi: this.chain ? 0 : this.selected, i: 0 };
+    const audition = this.desired;
+    this.route = { active: audition, pending: null };
+    this.position = { pi: audition ? this.returnIndex : this.chain ? 0 : this.selected, i: 0, audition };
     this.cued = null;
-    this.sounding = this.position.pi;
+    this.sounding = audition ? null : this.position.pi;
     this.slideFromPrev = false;
     this.nextTime = ctx.currentTime + 0.05;
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
@@ -683,6 +736,7 @@ export class AcidSynth {
     this.sounding = null;
     for (const timer of this.stepTimers) clearTimeout(timer);
     this.stepTimers.clear();
+    this.dropAudition();
     for (const drum of this.drumSources) drum.stop();
     this.drumSources.clear();
     // El worklet descarta las notas que ya tenía agendadas.
@@ -701,9 +755,11 @@ export class AcidSynth {
   private advance() {
     const cue = () => this.chain ? this.cued : this.selected;
     let { pi, i } = this.position;
-    const { length } = this.patterns[pi]!;
-    if (i >= length) {
+    const { audition } = this.position;
+    // Las copias en audición no se acortan.
+    if (!audition && i >= this.patterns[pi]!.length) {
       // LEN se acortó sonando y el loop ya terminó: si toca cambiar de patrón, entra ahora.
+      const { length } = this.patterns[pi]!;
       const after = nextPosition(this.patterns, pi, length - 1, cue());
       if (after.pi === pi) i %= length; // Sigue el mismo: se conserva la fase.
       else {
@@ -711,19 +767,28 @@ export class AcidSynth {
         this.cued = null;
       }
     }
-    const pattern = this.patterns[pi]!;
-    const next = nextPosition(this.patterns, pi, i, cue());
-    if (next.i === 0) this.cued = null;
-    this.position = next;
+    const pattern = audition?.pattern ?? this.patterns[pi]!;
+    if (i + 1 < pattern.length) this.position = { pi, i: i + 1, audition };
+    else {
+      // Límite de patrón: acá se decide la ruta, y lo ya decidido no se reescribe.
+      const normalNext = audition ? pi : nextPosition(this.patterns, pi, i, cue()).pi;
+      const { route, choice } = atPatternBoundary(this.route, normalNext);
+      this.route = route;
+      this.cued = null;
+      this.position = choice.kind === "normal"
+        ? { pi: choice.pi, i: 0, audition: null }
+        : { pi: this.returnIndex, i: 0, audition: choice.target };
+    }
     const swing = pairSwing(this.swing, i, pattern.length);
-    return { pi, i, step: pattern.steps[i]!, dur: stepLength(this.bpm, pattern.triplet, swing, i) };
+    const id = audition?.id ?? null;
+    return { pi, i, id, step: pattern.steps[i]!, dur: stepLength(this.bpm, pattern.triplet, swing, i) };
   }
 
   private tick(): void {
     const ctx = this.ctx;
     if (!ctx || !this.patterns.length) return;
     // Atraso tolerado: un paso sin swing.
-    const late = () => stepLength(this.bpm, this.patterns[this.position.pi]!.triplet, 0, 0);
+    const late = () => stepLength(this.bpm, this.scheduledPattern.triplet, 0, 0);
     if (this.nextTime < ctx.currentTime - late()) {
       // Al volver de una pestaña suspendida, saltar ataques vencidos sin dispararlos de golpe.
       // Se recorren uno por uno: cada patrón de la cadena puede tener otro largo y otra duración de paso.
@@ -732,13 +797,18 @@ export class AcidSynth {
     }
     while (this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
       const at = Math.max(this.nextTime, ctx.currentTime);
-      const { pi, i, dur } = this.playNext(ctx, at);
+      const { pi, i, id, dur } = this.playNext(ctx, at);
       const indicate = () => {
         this.stepTimers.delete(timer);
         if (ctx.currentTime < at) {
           timer = setTimeout(indicate, Math.max(4, (at - ctx.currentTime) * 1000));
           this.stepTimers.add(timer);
+        } else if (id !== null) {
+          this.sounding = null;
+          this.auditionShown = true;
+          this.onAuditionStep(i, id);
         } else {
+          this.hideAudition();
           this.sounding = pi;
           this.onStep(i, pi);
         }
@@ -751,13 +821,13 @@ export class AcidSynth {
 
   /** Agenda en `at` el paso que toca, con su ritmo: lo comparten la reproducción en vivo y el render. */
   private playNext(ctx: BaseAudioContext, at: number) {
-    const { pi, i, step, dur } = this.advance();
+    const { pi, i, id, step, dur } = this.advance();
     this.lastTime = at;
     // El paso que sigue puede ser el primero de otro patrón: slide y tie cruzan el cambio.
-    this.schedule(step, this.patterns[this.position.pi]!.steps[this.position.i]!, at, dur);
+    this.schedule(step, this.scheduledPattern.steps[this.position.i]!, at, dur);
     if (this.rhythm.kick && i % 4 === 0) this.scheduleDrum(ctx, "kick", at);
     if (this.rhythm.hats && i % 4 === 2) this.scheduleDrum(ctx, "hats", at);
-    return { pi, i, dur };
+    return { pi, i, id, dur };
   }
 
   /**
