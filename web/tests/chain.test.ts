@@ -183,6 +183,22 @@ it("tras una pestaña suspendida retoma donde iría la cadena, sin disparar lo v
   expect(played[0]!.t).toBeCloseTo(resume + 0.01);
 });
 
+it("cancelar una audición que nunca se pidió no altera la cadena ni la cola", async () => {
+  const auditioned: (string | null)[] = [];
+  synth.onAuditionStep = (_, id) => { auditioned.push(id); };
+  synth.chain = true;
+  await synth.start();
+  synth.cue(2);
+  synth.setAudition(null, 3);
+  run(6 * STEP);
+  synth.clearAudition();
+  run(2 * STEP);
+  synth.stop();
+  expect(heard().slice(0, 9)).toBe("CCEEFFCCD");
+  expect(shown.slice(0, 4)).toEqual(["-1:-1", "0:0", "0:1", "2:0"]);
+  expect(auditioned).toEqual([]);
+});
+
 const gapsOf = (count: number) => played.slice(1, count + 1).map((e, i) => e.t - played[i]!.t);
 const expectGaps = (expected: number[]) => {
   for (const [i, gap] of gapsOf(expected.length).entries()) expect(gap).toBeCloseTo(expected[i]!);
