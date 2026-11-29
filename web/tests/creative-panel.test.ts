@@ -15,6 +15,11 @@ import {
   selectCandidate,
   toggleLock,
   type MutationSession,
+  applyBlockReason,
+  lockPadState,
+  signedDelta,
+  variantStatus,
+  warningText,
 } from "../src/creative-ui/session";
 import { cloneBank, type PatternKey } from "../src/domain";
 import { SCALES, type ScaleId } from "../src/generator";
@@ -218,5 +223,54 @@ describe("interacciones del panel sobre la sesión", () => {
       expect(configureMutation(open, { ...open.config, policy }).config.policy.harmony.scale).toBe(scale);
     }
     expect(JSON.stringify(project.generator)).toBe(before);
+  });
+});
+
+describe("textos y estados del panel", () => {
+  it("distingue variante elegida, sonando y en cola por id de audición", () => {
+    const { generated, chosen } = explore();
+    const idle = { selected: false, sounding: false, queued: false };
+    expect(variantStatus(generated, null, null, false)).toEqual({ ...idle, selected: true });
+    expect(variantStatus(chosen, 0, null, false)).toEqual({ ...idle, selected: true });
+    // Pedida y todavía no suena: en cola hasta el límite del patrón.
+    expect(variantStatus(chosen, 0, auditionId(chosen, null), true)).toEqual({ ...idle, selected: true, queued: true });
+    expect(variantStatus(chosen, null, auditionId(chosen, null), true)).toEqual({ ...idle, sounding: true });
+    expect(variantStatus(chosen, 0, auditionId(chosen, 0), false)).toEqual({ selected: true, sounding: true, queued: false });
+    expect(variantStatus(chosen, 1, auditionId(chosen, 0), false)).toEqual(idle);
+    // Un id de otra generación no hace sonar a ninguna tarjeta del lote vigente.
+    expect(variantStatus(chosen, 0, `session-1:${chosen.generation - 1}:0`, false)).toEqual({ ...idle, selected: true });
+  });
+
+  it("explica por qué no se puede aplicar, o null si se puede", () => {
+    const { open, generated, chosen } = explore();
+    expect(applyBlockReason(open, true)).toBe("Generá variantes para comparar");
+    expect(applyBlockReason(chosen, false)).toBe("El patrón cambió; volvé a generar");
+    expect(applyBlockReason(generated, true)).toBe("Elegí una variante B para aplicar");
+    expect(applyBlockReason(chosen, true)).toBeNull();
+    const zero = selectCandidate(generateMutation(configureMutation(open, { ...open.config, intensity: 0 })), 0);
+    expect(applyBlockReason(zero, true)).toBe("Sin cambios: la variante es igual al original");
+  });
+
+  it("traduce los avisos del motor y deja visible un código desconocido", () => {
+    expect(warningText("ALL_LOCKED")).toBe("Todo está bloqueado: el modo elegido no tiene nada para cambiar");
+    expect(warningText("NO_VIABLE_CANDIDATE")).toBe("No hubo variantes posibles dentro de estas reglas");
+    expect(warningText("INSUFFICIENT_VARIANTS")).toBe("Menos de 4 variantes: las demás repetían o no cabían en las reglas");
+    expect(warningText("OTRO")).toBe("Aviso del motor: OTRO");
+  });
+
+  it("muestra el delta de densidad con signo", () => {
+    expect(signedDelta(2)).toBe("+2");
+    expect(signedDelta(-1)).toBe("−1");
+    expect(signedDelta(0)).toBe("±0");
+  });
+
+  it("el bloqueo de paso tapa los de campo sin borrarlos; la cola fuera del largo no se toca", () => {
+    const { open } = explore();
+    const config = toggleLock(toggleLock(open.config, 2, "pitch"), 2, "step");
+    expect(lockPadState(config, 2, "step", 16)).toEqual({ pressed: true, overridden: false, inactive: false });
+    expect(lockPadState(config, 2, "pitch", 16)).toEqual({ pressed: true, overridden: true, inactive: false });
+    expect(lockPadState(config, 2, "gate", 16)).toEqual({ pressed: false, overridden: true, inactive: false });
+    expect(lockPadState(config, 3, "gate", 16)).toEqual({ pressed: false, overridden: false, inactive: false });
+    expect(lockPadState(config, 12, "step", 12)).toEqual({ pressed: false, overridden: false, inactive: true });
   });
 });

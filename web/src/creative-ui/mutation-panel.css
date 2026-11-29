@@ -1,0 +1,275 @@
+/* Panel MUTATE (diseño 2a). Vive dentro de .menu > .m-body. Consume los tokens del acabado activo:
+   en el panel unificado (4/5/6) los define themes.css; en los clásicos (1/2/3) valen los respaldos,
+   tomados del menú común de styles.css. */
+
+.mut {
+  --mu-ink: var(--ink, #e8e4dd);
+  --mu-ink2: var(--ink-2, #b6b0a7);
+  --mu-ink3: var(--ink-3, #8a857e);
+  --mu-line: var(--line, #1c1c1c);
+  --mu-line2: var(--line-2, #262626);
+  --mu-card: var(--card, #0f0f0f);
+  --mu-card-h: var(--card-hover, #151515);
+  --mu-well: var(--well, #0d0d0d);
+  --mu-well-sh: var(--well-shadow, inset 0 1px 3px #000d, 0 1px 0 #ffffff0d);
+  --mu-key: var(--key, linear-gradient(#2c2c2c, #1e1e1e));
+  --mu-key-sh: var(--key-shadow, 0 2px 0 #050505, 0 4px 8px #0005, inset 0 1px 0 #ffffff14);
+  --mu-lit: var(--key-lit, linear-gradient(#46433e, #33312d));
+  --mu-lit-sh: var(--lit-shadow, inset 0 1px 0 #ffffff1f);
+  --mu-lit-ink: var(--key-lit-ink, #f8f4ec);
+  --mu-display: var(--display, #000);
+  --mu-display-sh: var(--display-shadow, inset 0 2px 10px #000e, 0 0 0 1px #1c1c1c);
+  --mu-lcd: var(--display-ink, var(--red));
+  --mu-lcd-font: var(--display-font, var(--lcd-font));
+  --mu-glow: var(--display-glow, 0 0 12px #ff3b2a80);
+  --mu-r: var(--radius, 6px);
+  --mu-red: var(--red, #ff3b2a);
+  --mu-amb: #d9ad53;
+  --mu-play: var(--run-ink, #f2eee7);
+  --mu-ui: var(--sans);
+  --mu-sheet: var(--sheet, #070707);
+  --dial: 60px;
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--mu-ink);
+  font-family: var(--mu-ui);
+  user-select: none;
+  -webkit-user-select: none;
+}
+[data-theme="negro"] .mut { --mu-ui: var(--mono); }
+
+.mut button { font-family: inherit; color: inherit; cursor: pointer; min-width: 0; }
+.mut button:disabled, .mut button[aria-disabled="true"] { cursor: not-allowed; }
+.mut :focus-visible { outline: 2px solid var(--mu-red); outline-offset: 2px; }
+
+/* ── Arriba fijo: LCD + perilla + pestañas ── */
+.mut-top { flex: none; display: flex; flex-direction: column; gap: 10px; }
+.mut-hero { display: flex; gap: 12px; align-items: stretch; }
+.mut-lcd {
+  position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-content: space-between; gap: 8px 12px; padding: 10px 14px; border-radius: 6px; overflow: hidden;
+  background: var(--mu-display); box-shadow: var(--mu-display-sh); color: var(--mu-lcd);
+  font-family: var(--mu-lcd-font); text-shadow: var(--mu-glow);
+}
+.mut-lcd::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(167deg, #ffffff0c, transparent 40%); }
+.mut-lcd-small { font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mut-lcd-small.right { text-align: right; }
+.mut-lcd-int { display: flex; align-items: flex-end; gap: 6px; }
+.mut-lcd-big { font-size: 44px; line-height: .86; font-variant-numeric: tabular-nums; }
+.mut-lcd-mid { font-size: 22px; line-height: .9; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mut-lcd-budget { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 5px; min-width: 0; }
+.mut-knob { flex: none; width: 76px; display: flex; align-items: center; justify-content: center; }
+.mut-knob .knob { width: 100%; }
+
+.mut-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--mu-line); }
+.mut-tab {
+  height: 44px; padding: 0; border: 0; background: none; font: 600 11px var(--mu-ui); letter-spacing: .16em;
+  color: var(--mu-ink3); display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.mut-tab[aria-selected="true"] { color: var(--mu-ink); box-shadow: inset 0 -2px 0 var(--mu-ink); }
+.mut-badge { padding: 2px 5px; border-radius: 8px; background: var(--mu-ink); color: var(--mu-display); font: 700 10px/1 var(--mono); letter-spacing: 0; }
+
+/* ── Centro desplazable ── */
+.mut-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 10px 2px 12px; }
+.mut-scroll:focus-visible { outline-offset: -2px; }
+.mut-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.mut-seg {
+  display: flex; align-items: center; gap: 3px; padding: 3px; min-width: 0;
+  border-radius: calc(var(--mu-r) + 2px); background: var(--mu-well); box-shadow: var(--mu-well-sh);
+}
+.mut-seg-cap { flex: none; width: 64px; padding-left: 7px; font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--mu-ink3); }
+.mut-seg-btn {
+  flex: 1 1 0; height: 44px; padding: 0 2px; border: 0; border-radius: var(--mu-r); background: transparent;
+  color: var(--mu-ink3); font: 600 11px var(--mu-ui); letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mut-seg-btn[aria-pressed="true"] { background: var(--mu-lit); box-shadow: var(--mu-lit-sh); color: var(--mu-lit-ink); }
+.mut-seg-btn:disabled { opacity: .4; }
+.mut-seg-btn:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--mu-ink); }
+
+.mut-hint { margin: 0; padding: 0 7px; font: 500 12px/1.35 var(--mu-ui); letter-spacing: .02em; color: var(--mu-ink2); text-wrap: pretty; }
+.mut-warn {
+  margin: 0; padding: 10px 12px; border: 1px solid var(--mu-red); border-radius: var(--mu-r);
+  font: 600 12px/1.4 var(--mu-ui); color: var(--mu-ink);
+}
+.mut-warn::before { content: "! "; color: var(--mu-red); font-weight: 700; }
+.mut-rule { display: flex; align-items: center; gap: 10px; margin-top: 4px; font: 600 10px/1 var(--mu-ui); letter-spacing: .24em; color: var(--mu-ink3); }
+.mut-rule-line { flex: 1; height: 1px; background: var(--mu-line); }
+.mut-rule-value { letter-spacing: .12em; color: var(--mu-ink2); }
+.mut-sub { margin-top: 4px; padding-left: 7px; font: 600 10px/1 var(--mu-ui); letter-spacing: .2em; color: var(--mu-ink3); }
+
+/* Tarjetas de variante: aro = elegida, LED lleno = suena, LED hueco = en cola; siempre con texto. */
+.mut-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mut-card {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 7px;
+  min-height: 86px; padding: 10px 10px 9px; border: 0; border-radius: var(--mu-r); text-align: left;
+  background: var(--mu-card); box-shadow: inset 0 1px 0 #ffffff0f, 0 2px 0 #050505;
+}
+.mut-card.orig { grid-column: 1 / -1; min-height: 0; background: var(--mu-well); box-shadow: var(--mu-well-sh); }
+.mut-card:hover { background: var(--mu-card-h); }
+.mut-card.play { box-shadow: inset 0 1px 0 #ffffff0f, 0 2px 0 #050505, inset 0 0 0 1px var(--mu-play); }
+.mut-card.sel { outline: 2px solid var(--mu-ink); outline-offset: -2px; }
+.mut-card.sel:focus-visible { outline-color: var(--mu-red); }
+.mut-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; }
+.mut-card-id { font: 700 13px/1 var(--mono); white-space: nowrap; }
+.mut-card-tag { display: flex; align-items: center; gap: 5px; min-width: 0; font: 600 10px/1 var(--mu-ui); letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mut-card-info { font: 400 10px/1 var(--mono); color: var(--mu-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mut-dot { flex: none; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; }
+.mut-dot.on { background: var(--mu-play); box-shadow: 0 0 7px var(--mu-play); }
+.mut-dot.queued { border: 1.5px solid var(--mu-play); }
+
+/* Contorno melódico. --y y --h van de 0 a 1. */
+.mut-ctr { display: flex; height: 28px; min-width: 0; }
+.mut-col { position: relative; flex: 1 1 0; min-width: 0; height: 100%; margin-left: 1px; border-bottom: 1px solid var(--mu-line2); }
+.mut-col:first-child { margin-left: 0; }
+.mut-col:nth-child(4n + 1):not(:first-child) { margin-left: 3px; }
+.mut-col.dead { background: repeating-linear-gradient(135deg, #ffffff12 0 2px, transparent 2px 4px); }
+.mut-col > span { position: absolute; left: 0; right: 0; bottom: calc(var(--y) * (100% - 6px)); border-radius: 1px; --tone: var(--mu-ink2); }
+.mut-col > .acc { --tone: var(--mu-ink); }
+.mut-col > .chg { --tone: var(--mu-red); }
+.mut-col > .amb { --tone: var(--mu-amb); }
+.mut-bar { height: 3px; background: var(--tone); }
+.mut-bar.thick { height: 5px; }
+.mut-col > .mut-tie { left: -1px; height: 1px; background: var(--tone); }
+.mut-col > .mut-link { left: -1px; right: auto; width: 1px; height: calc(var(--h) * (100% - 6px) + 2px); background: var(--tone); }
+.mut-ghost { height: 3px; box-sizing: border-box; border: 1px solid var(--mu-ink3); }
+
+.mut-empty { margin: 0; padding: 14px 12px; border-radius: var(--mu-r); border: 1px dashed var(--mu-line2); font: 500 12px/1.45 var(--mu-ui); color: var(--mu-ink2); text-wrap: pretty; }
+.mut-msgs { margin: 0; padding: 8px 10px; list-style: none; display: flex; flex-direction: column; gap: 5px; border-radius: var(--mu-r); background: var(--mu-well); box-shadow: var(--mu-well-sh); font: 11px/1.4 var(--mono); color: var(--mu-ink2); overflow-wrap: anywhere; }
+.mut-msgs.detail { background: none; box-shadow: none; padding: 2px 10px 4px; color: var(--mu-ink); }
+.mut-msgs .amb { color: var(--mu-amb); }
+.mut-summary {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0;
+  border-radius: var(--mu-r); background: var(--mu-well); box-shadow: var(--mu-well-sh); text-align: left;
+}
+.mut-sum-mark { flex: none; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--mu-ink3); }
+.mut-sum-mark.amb { border: 0; border-radius: 0; background: var(--mu-amb); transform: rotate(45deg); }
+.mut-summary-text { flex: 1; min-width: 0; font: 500 12px/1.3 var(--mu-ui); }
+.mut-summary-toggle { flex: none; font: 600 10px/1 var(--mu-ui); letter-spacing: .12em; color: var(--mu-ink3); }
+
+/* ── Bloqueos: pads 4 × 4 ── */
+.mut-pads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; padding: 3px; }
+.mut-pad {
+  position: relative; height: 62px; padding: 0; border: 0; border-radius: var(--mu-r);
+  background: var(--mu-key); box-shadow: var(--mu-key-sh); color: var(--mu-ink); font: 700 16px var(--mono);
+  display: flex; align-items: center; justify-content: center;
+}
+.mut-pad.lit { background: var(--mu-lit); box-shadow: var(--mu-lit-sh); color: var(--mu-lit-ink); }
+.mut-pad.locked { outline: 2px solid var(--mu-ink); outline-offset: 1px; }
+.mut-pad.locked:focus-visible { outline-color: var(--mu-red); }
+.mut-pad.dead { opacity: .3; background: repeating-linear-gradient(135deg, #ffffff12 0 2px, transparent 2px 5px), var(--mu-key); }
+.mut-pad[aria-disabled="true"]:not(.dead) { cursor: not-allowed; }
+.mut-pad-note { position: relative; top: -5px; }
+.mut-pad-note sup { font-size: 10px; margin-left: 1px; }
+.mut-pad-acc { position: absolute; top: 6px; left: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--mu-red); }
+.mut-pad-sld { position: absolute; top: 7px; right: 6px; width: 10px; height: 2px; background: currentColor; }
+.mut-pad-num { position: absolute; left: 6px; bottom: 5px; font: 400 10px var(--mono); opacity: .7; }
+.mut-pad-num.chg { font-weight: 700; color: var(--mu-red); opacity: 1; }
+.mut-pad-lock { position: absolute; right: 5px; bottom: 5px; display: flex; align-items: flex-end; gap: 3px; }
+.mut-pad-lock.dim { opacity: .45; }
+.mut-pad-lock-text { font: 700 8px/1 var(--mu-ui); letter-spacing: .04em; }
+.mut-lock-icon { display: flex; flex-direction: column; align-items: center; }
+.mut-lock-icon > span:first-child { width: 5px; height: 4px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 4px 4px 0 0; }
+.mut-lock-icon > span:last-child { width: 11px; height: 8px; border-radius: 2px; background: currentColor; }
+.mut-lock-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* ── Avanzado ── */
+.mut-seed {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) 96px; align-items: center; gap: 3px; padding: 3px;
+  border-radius: calc(var(--mu-r) + 2px); background: var(--mu-well); box-shadow: var(--mu-well-sh);
+}
+.mut-seed .mut-seg-cap { width: auto; }
+.mut-seed-input {
+  width: 100%; min-width: 0; height: 44px; padding: 0 4px; border: 0; border-radius: var(--mu-r);
+  background: var(--mu-display); box-shadow: inset 0 1px 3px #000d; color: var(--mu-lcd);
+  font: 16px var(--mu-lcd-font); text-align: center; text-shadow: var(--mu-glow); user-select: text; -webkit-user-select: text;
+}
+.mut-seed-input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--mu-red); }
+.mut-rows { display: flex; flex-direction: column; gap: 1px; border-radius: 10px; background: var(--mu-line); box-shadow: 0 0 0 1px var(--mu-line); overflow: hidden; }
+.mut-step-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(56px, auto) 44px; align-items: center;
+  min-height: 48px; padding-left: 12px; background: var(--mu-card);
+}
+.mut-stack > .mut-step-row { border-radius: 10px; box-shadow: 0 0 0 1px var(--mu-line); }
+.mut-step-label { font: 600 10px/1.3 var(--mu-ui); letter-spacing: .12em; color: var(--mu-ink3); min-width: 0; }
+.mut-step-note { letter-spacing: .04em; font-weight: 500; }
+.mut-step-btn { height: 48px; padding: 0; border: 0; background: none; font: 18px var(--mono); color: var(--mu-ink2); }
+.mut-step-btn:hover:not(:disabled) { background: var(--mu-card-h); }
+.mut-step-btn:disabled { opacity: .3; }
+.mut-step-value { text-align: center; font: 700 12px var(--mono); white-space: nowrap; }
+
+/* ── Abajo fijo: transporte + acción ── */
+.mut-dock { flex: none; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--mu-line); }
+.mut-transport {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 3px; padding: 3px;
+  border-radius: calc(var(--mu-r) + 2px); background: var(--mu-well); box-shadow: var(--mu-well-sh);
+}
+.mut-transport.no-play { grid-template-columns: minmax(0, 1fr); }
+.mut-ab { display: flex; gap: 3px; min-width: 0; }
+.mut-play {
+  height: 44px; padding: 0; border: 0; border-radius: var(--mu-r); display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: var(--mu-key); box-shadow: var(--mu-key-sh); font: 700 12px var(--mu-ui); letter-spacing: .16em;
+}
+.mut-play.on { background: var(--mu-lit); box-shadow: var(--mu-lit-sh); color: var(--mu-lit-ink); }
+.mut-led { width: 7px; height: 7px; border-radius: 50%; background: #ffffff26; }
+.mut-play.on .mut-led { background: var(--mu-play); box-shadow: 0 0 8px var(--mu-play); }
+.mut-actions { display: grid; grid-template-columns: 2fr 5fr; gap: 6px; }
+.mut-key {
+  height: 48px; padding: 0 14px; border: 0; border-radius: var(--mu-r); background: var(--mu-key); box-shadow: var(--mu-key-sh);
+  font: 600 11px var(--mu-ui); letter-spacing: .14em; white-space: nowrap;
+}
+.mut-key:disabled { opacity: .4; }
+.mut-primary {
+  height: 48px; padding: 0 8px; border: 0; border-radius: var(--mu-r); background: #d8291c; color: #fff;
+  box-shadow: 0 3px 0 #6e130c; font: 700 12px var(--mu-ui); letter-spacing: .14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mut-primary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #6e130c; }
+.mut-primary:disabled { background: var(--mu-key); box-shadow: var(--mu-key-sh); color: var(--mu-ink3); opacity: .7; }
+.mut-why { min-height: 12px; text-align: right; font: 10px/1.2 var(--mono); letter-spacing: .04em; color: var(--mu-ink3); }
+.mut-status { font: 10px/1.3 var(--mono); letter-spacing: .06em; color: var(--mu-ink3); overflow-wrap: anywhere; }
+.mut-status.preview { color: var(--mu-ink); font-weight: 700; }
+.mut-status.stale { color: var(--mu-ink); font-weight: 700; }
+.mut-status.stale::before { content: "! "; color: var(--mu-red); }
+
+/* ── Hoja de destino ── */
+.mut-sheet-back { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; background: #000000c4; }
+.mut-sheet {
+  width: 100%; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  border-radius: 14px; background: var(--mu-card); box-shadow: inset 0 0 0 1px var(--mu-line2), 0 12px 30px #0009;
+}
+.mut-sheet-title { font: 700 15px var(--mu-ui); letter-spacing: .12em; }
+.mut-sheet-lcd {
+  display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 10px; padding: 10px 12px;
+  border-radius: 6px; background: var(--mu-display); box-shadow: inset 0 2px 10px #000e; color: var(--mu-lcd);
+  font-family: var(--mu-lcd-font); text-shadow: var(--mu-glow);
+}
+.mut-sheet-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mut-dest { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.mut-dest-btn {
+  height: 58px; padding: 0; border: 0; border-radius: var(--mu-r); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: var(--mu-key); box-shadow: var(--mu-key-sh);
+}
+.mut-dest-btn[aria-pressed="true"] { background: var(--mu-lit); box-shadow: var(--mu-lit-sh); color: var(--mu-lit-ink); }
+.mut-dest-key { font: 700 17px/1 var(--mono); }
+.mut-dest-sub { font: 600 9px/1 var(--mu-ui); letter-spacing: .04em; white-space: nowrap; }
+.mut-sheet-body { margin: 0; font: 500 13px/1.5 var(--mu-ui); color: var(--mu-ink2); text-wrap: pretty; }
+.mut-sheet-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; }
+
+/* Pantallas bajas: scrollea todo .m-body; el transporte y la acción quedan pegados abajo. */
+@media (max-height: 700px) {
+  .mut { flex: none; }
+  .mut-scroll { overflow: visible; }
+  .mut-dock { position: sticky; bottom: 0; z-index: 2; background: var(--mu-sheet); }
+  .mut-lcd-big { font-size: 34px; }
+}
+/* 360 px: la cabecera de los grupos se achica para que entren las cuatro opciones. */
+@media (max-width: 380px) {
+  .mut-seg-cap { width: 52px; padding-left: 4px; font-size: 9px; letter-spacing: .08em; }
+  .mut-seg-btn { font-size: 10px; letter-spacing: 0; }
+  .mut-knob { width: 68px; }
+  .mut-lcd { padding: 9px 10px; }
+  .mut-lcd-big { font-size: 38px; }
+}

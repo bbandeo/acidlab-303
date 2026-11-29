@@ -133,6 +133,57 @@ export function auditionId(s: MutationSession, index: number | null): string {
 }
 
 /**
+ * Estado visible de la tarjeta `index` (`null` = original A): elegida por la sesión, sonando según el id que
+ * informa el transporte, o pedida y esperando el próximo límite de patrón.
+ */
+export function variantStatus(
+  s: MutationSession,
+  index: number | null,
+  soundingId: string | null,
+  pendingAudition: boolean,
+): { selected: boolean; sounding: boolean; queued: boolean } {
+  const selected = s.selected === index;
+  const sounding = soundingId === auditionId(s, index);
+  return { selected, sounding, queued: pendingAudition && selected && !sounding };
+}
+
+/** Motivo, para mostrar junto a Aplicar, por el que no se puede aplicar; `null` si se puede. */
+export function applyBlockReason(s: MutationSession, currentSourceValid: boolean): string | null {
+  if (!currentSourceValid) return "El patrón cambió; volvé a generar";
+  if (!s.batch) return "Generá variantes para comparar";
+  if (s.selected === null || !s.batch.candidates[s.selected]) return "Elegí una variante B para aplicar";
+  if (!mutationPanelState(s, currentSourceValid).canApply) return "Sin cambios: la variante es igual al original";
+  return null;
+}
+
+const WARNINGS: Record<string, string> = {
+  ALL_LOCKED: "Todo está bloqueado: el modo elegido no tiene nada para cambiar",
+  NO_VIABLE_CANDIDATE: "No hubo variantes posibles dentro de estas reglas",
+  INSUFFICIENT_VARIANTS: "Menos de 4 variantes: las demás repetían o no cabían en las reglas",
+};
+
+/** Aviso del motor en castellano; un código desconocido se muestra tal cual. */
+export function warningText(code: string): string {
+  return Object.hasOwn(WARNINGS, code) ? WARNINGS[code]! : `Aviso del motor: ${code}`;
+}
+
+export const signedDelta = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "±0");
+
+/**
+ * Celda de la rejilla de bloqueos en la capa `field`: `pressed` si ese bloqueo existe; `overridden` si un
+ * bloqueo de paso completo ya protege la celda (los de campo siguen guardados debajo); `inactive` fuera del largo.
+ */
+export function lockPadState(
+  config: MutationConfig,
+  index: number,
+  field: LockField,
+  length: number,
+): { pressed: boolean; overridden: boolean; inactive: boolean } {
+  const has = (f: LockField) => config.locks.some((l) => l.index === index && l.field === f);
+  return { pressed: has(field), overridden: field !== "step" && has("step"), inactive: index >= length };
+}
+
+/**
  * Agrega o saca un bloqueo. El de paso completo no borra los de campo del mismo paso: al sacarlo,
  * vuelven a valer los que estaban, sin devolver permisos que el usuario había quitado.
  */
