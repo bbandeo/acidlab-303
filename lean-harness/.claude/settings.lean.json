@@ -1,0 +1,1 @@
+{"hooks":{"PreToolUse":[{"matcher":"Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"node \"$CLAUDE_PROJECT_DIR/.claude/hooks/lean-guard.mjs\"","timeout":5}]}]},"permissions":{"deny":["Bash(git push *)","Bash(git merge *)","Bash(git tag *)","Bash(gh release *)","Bash(npm publish *)"]}}

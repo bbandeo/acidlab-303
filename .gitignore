@@ -8,3 +8,6 @@ web/node_modules/
 web/dist/
 web/dev-dist/
 web/android/
+
+# AI assistant artifacts
+context-snapshot.json
