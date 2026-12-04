@@ -663,10 +663,10 @@ h1 { margin: 0; font: inherit; }
   max-height: 100%;
   overflow-y: auto;
   padding: 18px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-2, #ffffff21);
   border-radius: 7px;
-  background: var(--sheet);
-  color: var(--ink);
+  background: var(--sheet, #0c0c0c);
+  color: var(--ink, #ede9e2);
   font-family: var(--mono);
 }
 .m-menu-confirm-card h2 { margin: 0; font: inherit; }

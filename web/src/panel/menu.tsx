@@ -19,13 +19,14 @@ interface ShellProps {
   children: ComponentChildren;
 }
 
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex='0']";
+const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], details > summary:first-of-type, [tabindex='0']";
 
 export function trapDialogTab(event: TargetedKeyboardEvent<HTMLElement>) {
   if (event.key !== "Tab") return;
   const root = event.currentTarget;
   const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
-    .filter((item) => !item.closest("[inert], [hidden]") && item.getClientRects().length > 0);
+    .filter((item) => (!item.hasAttribute("tabindex") || item.tabIndex >= 0) &&
+      !item.closest("[inert], [hidden]") && item.getClientRects().length > 0);
   const first = items[0];
   const last = items.at(-1);
   const active = root.ownerDocument.activeElement;

@@ -916,11 +916,14 @@ export function App() {
     setNavigation({ route: null, focus: origin?.invoker });
   }
 
+  const hadOpenRoute = useRef(false);
   useLayoutEffect(() => {
-    if (route) return;
+    const returningToPanel = hadOpenRoute.current && !route;
+    hadOpenRoute.current = route !== null;
+    if (route || (!returningToPanel && !navigation.focus)) return;
     const invoker = navigation.focus?.id ? document.getElementById(navigation.focus.id) : null;
     if (invoker instanceof HTMLElement) invoker.focus({ preventScroll: true });
-    else if (navigation.focus) menuButton.current?.focus({ preventScroll: true });
+    if (document.activeElement !== invoker) menuButton.current?.focus({ preventScroll: true });
   }, [route, navigation.focus]);
 
   function closeMenu() {
