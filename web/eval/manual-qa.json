@@ -25,5 +25,197 @@
     { "id": "h02", "holdout": true, "soloGuia": true, "q": "Armé un patrón pero no sale audio cuando le doy play, ¿qué me faltó?", "expected": [{ "manual": "en", "page": 1 }], "keywords": ["tiempo|timing|time mode|temporiz"] },
     { "id": "h03", "holdout": true, "soloGuia": true, "q": "¿Con cuál tecla marco un paso como pausa?", "expected": [{ "manual": "en", "page": 1 }], "keywords": ["(boton|tecla|pattern|interruptor|selector|pulsa|presiona|usa|usar|usas|pulse|presione|use|con)( el boton| la tecla)? [\\\"'«“]?a\\b(?! (la|el|los|las|un|una)\\b)"] },
     { "id": "h04", "holdout": true, "soloGuia": true, "q": "¿Hay algún enlace para bajar la guía de programación actualizada?", "expected": [{ "manual": "en", "page": 1 }], "keywords": ["airainfo"] }
-  ]
+  ],
+  "touchQa": {
+    "revision": "a730f7c",
+    "reviewFixRevision": "8f90084",
+    "environments": {
+      "chrome-touch": "Chrome 158.0.8127.107 en Linux con touch emulado, CDP Input.dispatchTouchEvent y touchscreen.tap. Tamaños en CSS px.",
+      "chrome-build": "Vista previa del build en Chrome 158.0.8127.107 en Linux a 390 × 844 CSS px con touch emulado.",
+      "chrome-pwa": "PWA del build instalada en modo standalone en Chrome 158.0.8127.107 de escritorio en Linux, con red deshabilitada y touch emulado.",
+      "local-cli": "Comandos ejecutados desde web/ en Linux sobre a730f7c y 8f90084.",
+      "android": "Dispositivo Android físico y Chrome. Dispositivo sin identificar.",
+      "ios": "iPhone físico y Safari. Dispositivo sin identificar.",
+      "mobile-pwa": "Dispositivo móvil físico con la PWA del build instalada. Dispositivo y navegador sin identificar.",
+      "screen-reader": "Lector de pantalla activo. Dispositivo, sistema y lector sin identificar."
+    },
+    "cases": [
+      {
+        "id": "touch-01",
+        "environment": "chrome-touch",
+        "steps": ["A 320 × 568, 390 × 844 y 844 × 390, tocar MENÚ y Generador.", "Deslizar a la izquierda por el centro del pie hasta Acerca de e intentar avanzar más.", "Deslizar a la derecha dos veces en el título."],
+        "expected": "Visitar las doce secciones en orden. Detenerse en Acerca de, volver primero a MENÚ y luego al panel. Mantener al menos 96 CSS px libres en el pie y conservar URL, historial web, pasos y transporte.",
+        "status": "passed",
+        "result": "Recorrido y medidas confirmados en los tres tamaños. Importar .seq y Sin guardar se ejercitaron mediante sus invocadores. Los casos touch-05 a touch-07 registran esas rutas y Guardar como."
+      },
+      {
+        "id": "touch-02",
+        "environment": "chrome-touch",
+        "steps": ["Abrir cada uno de los seis modelos en los tres tamaños de touch-01.", "Medir el LCD de los paneles clásicos y unificados.", "Deslizar A → B → A e intentar retroceder desde A. En el modelo 5, volver desde Archivo al panel."],
+        "expected": "BPM, estado y chevrones caben en el LCD. Cada objetivo nuevo mide al menos 44 × 44 CSS px y la franja libre al menos 96 CSS px. La selección queda en A al llegar al extremo. El modelo 5 vuelve directamente al panel.",
+        "status": "passed",
+        "result": "Geometría confirmada en 18 combinaciones y swipe de patrón en los seis modelos. Transporte y Deshacer intactos. Archivo del modelo 5 volvió al panel."
+      },
+      {
+        "id": "touch-03",
+        "environment": "chrome-touch",
+        "steps": ["Abrir Tónica desde el acceso rápido con Enter y recorrer el diálogo con Tab.", "Inspeccionar el árbol AX de Chrome.", "Emular escala de página 2 y enfocar Aplicar, Cancelar y Volver. Activar Volver con Enter."],
+        "expected": "El diálogo tiene nombre y modalidad, el radio vigente está seleccionado y Tab queda dentro. Los tres botones mantienen foco y zona activa de al menos 44 × 44 CSS px. Volver devuelve el foco al invocador.",
+        "status": "passed",
+        "result": "Confirmado con teclado y árbol AX. Escala visual emulada de 200 % confirmada mediante visualViewport.scale."
+      },
+      {
+        "id": "touch-04",
+        "environment": "chrome-touch",
+        "steps": ["Desde Generador, deslizar el pie a Patrón y MUTATE. Deslizar las pestañas a Bloqueos y Avanzado.", "Abrir Tónica y deslizar a la derecha en el título del selector.", "En Explorar, generar un lote, seleccionar y reproducir una variante. Abrir la hoja de destino y cerrarla primero con swipe y luego, al reabrirla, con Escape desde body.", "Deslizar el pie. Elegir Seguir explorando. Repetir y elegir Salir de MUTATE."],
+        "expected": "Volver y Escape afectan solo a la capa activa y restauran el foco. Se conservan lote, variante y audición hasta confirmar la salida. La salida confirmada llega una vez a Tempo y Swing.",
+        "status": "partial",
+        "result": "Swipes, vuelta de ambas hojas, enfoque, audición y decisión de salida confirmados. El primer toque en Tónica, después de dos swipes y 650 ms de pausa, produjo pointerdown/up y touchstart/end sin click. Enter permitió probar el resto del recorrido. En el build 8f90084, con 1200 ms de pausa, el toque abrió Tónica, su título permitió volver con swipe y el foco regresó a la fila. Dos swipes más volvieron a MENÚ y al panel."
+      },
+      {
+        "id": "touch-05",
+        "environment": "chrome-touch",
+        "steps": ["En Ejemplos, desplazar la lista rápidamente con el dedo hasta una fila intermedia.", "Tocar la fila, abrir Importar .seq y deslizar a la derecha sobre su título."],
+        "expected": "El scroll vertical conserva Ejemplos. Al cancelar la importación vuelve la misma fila, visible y enfocada, con su scroll restaurado y el patrón intacto.",
+        "status": "passed",
+        "result": "Se recuperó sample-22 con scrollTop 1289, igual al registrado al tocar la fila. Los pasos y el transporte conservaron su estado."
+      },
+      {
+        "id": "touch-06",
+        "environment": "chrome-touch",
+        "steps": ["En Archivo, tocar Importar .seq y elegir un archivo de banks/samples en el selector.", "En la pantalla de importación, tocar Volver."],
+        "expected": "Volver a Archivo y recuperar el invocador con su foco y posición. Mantener el patrón intacto.",
+        "status": "passed",
+        "result": "Confirmados Archivo, fila visible y enfocada, posición de scroll y ausencia de cambios en pasos."
+      },
+      {
+        "id": "touch-07",
+        "environment": "chrome-touch",
+        "steps": ["Editar un proyecto y recargar después de guardar el borrador en IndexedDB. Deslizar desde la recuperación de arranque.", "Con cambios sin guardar, abrir Borradores, tocar Recuperar y volver desde Sin guardar.", "Acceder a Guardar como con WRITE y volver dos veces."],
+        "expected": "La recuperación ofrecida al arrancar vuelve al panel. Sin guardar vuelve a la fila de Borradores con sus cambios intactos. Desde Guardar como se vuelve primero a Archivo y luego al panel.",
+        "status": "passed",
+        "result": "Confirmadas las tres rutas. La fila Recuperar volvió visible y enfocada. Deshacer siguió habilitado con los cambios presentes."
+      },
+      {
+        "id": "touch-08",
+        "environment": "chrome-touch",
+        "steps": ["En Generador, abrir Tónica en A, recorrer candidatos y cancelar.", "Reabrir, elegir C♯, aplicar y pulsar Deshacer una vez."],
+        "expected": "Cancelar conserva A y el historial. Aplicar C♯ agrega un solo cambio y Deshacer restaura A.",
+        "status": "passed",
+        "result": "Se conservaron A y el historial tras cancelar. Un solo Deshacer revirtió C♯ a A."
+      },
+      {
+        "id": "touch-09",
+        "environment": "chrome-touch",
+        "steps": ["Iniciar swipes en las zonas habilitadas junto a TAP, knobs, pasos, pads de Bloqueos, destino MIDI y Guardar.", "Ejecutar scroll rápido, arrastre diagonal dominante en vertical, dos dedos y touchCancel en las superficies de navegación."],
+        "expected": "Los controles musicales y las acciones quedan intactos. Scroll, multitouch y cancelación conservan la pantalla. El swipe válido realiza una sola transición.",
+        "status": "passed",
+        "result": "Confirmados pasos, knobs, pads, transporte y slot MIDI intactos, cero SysEx y cero down/click sobre acciones cercanas. Las secuencias inválidas mantuvieron TEMPO Y SWING. El swipe válido avanzó a Efectos."
+      },
+      {
+        "id": "touch-10",
+        "environment": "chrome-touch",
+        "steps": ["Activar Play en A y seleccionar B con un swipe en el LCD.", "Inspeccionar pasos del LCD y programación de Web Audio y su salida."],
+        "expected": "A completa el paso 16 y B comienza por el paso 1 al límite del patrón. Deshacer queda intacto.",
+        "status": "passed",
+        "result": "Web Audio programó B a los 1,94822 s, justo al terminar A. Se observaron mensajes al AudioWorklet, señal antes y después de la transición y un historial intacto."
+      },
+      {
+        "id": "touch-11",
+        "environment": "chrome-touch",
+        "steps": ["Simular una solicitud de permiso MIDI pendiente e intentar Volver y paginar.", "Rechazar el permiso, reintentar con puerto simulado y aplicar Slot 16."],
+        "expected": "La solicitud pendiente conserva la capa activa. El rechazo informa el resultado y devuelve el foco. Elegir un slot no transmite SysEx.",
+        "status": "passed",
+        "result": "Confirmados bloqueo durante la espera, aviso y foco restaurado tras el rechazo, puerto simulado y cero mensajes SysEx al elegir Slot 16."
+      },
+      {
+        "id": "touch-12",
+        "environment": "chrome-touch",
+        "steps": ["En un montaje aislado del editor real, abrir con valor vigente A y elegir C como candidato.", "Inyectar B como nuevo valor externo mientras el diálogo sigue abierto y pulsar Aplicar."],
+        "expected": "El editor informa el cambio en vivo y marca B como valor vigente. El candidato anterior C no se escribe.",
+        "status": "passed",
+        "result": "El editor mostró «El valor vigente cambió. Elegí de nuevo.», marcó B y realizó cero escrituras al pulsar Aplicar."
+      },
+      {
+        "id": "touch-13",
+        "environment": "chrome-build",
+        "steps": ["Cerrar MENÚ con un swipe derecho de 90 CSS px en cinco pasos CDP y volver a tocar MENÚ.", "Repetir cinco veces con 0, 350 y 600 ms de pausa adicional. Comparar con el cierre mediante la cruz."],
+        "expected": "El primer toque independiente vuelve a abrir MENÚ tras cualquiera de los dos cierres.",
+        "status": "failed",
+        "result": "Tras swipe, 0/5 reaperturas sin pausa extra (77 ms de demora media) y 0/5 con 350 ms extra (414 ms de demora media). Hubo down/up y touchstart/end sin click. Con 600 ms extra (665 ms de demora media) reabrió 5/5. La cruz reabrió 15/15. Con ventana Chrome en Xvfb se observaron 3/3 toques inmediatos sin click tras swipes de 70 px y 3/3 tras swipes de 90 px. También se reprodujo en una página mínima."
+      },
+      {
+        "id": "touch-14",
+        "environment": "chrome-pwa",
+        "steps": ["Instalar la PWA desde el build, abrir su ventana standalone y deshabilitar la red.", "Recargar, abrir Generador y deslizar a Patrón."],
+        "expected": "La aplicación instalada recarga offline y conserva navegación táctil.",
+        "status": "passed",
+        "result": "Confirmados modo standalone, recarga sin red y swipe al Patrón en Chrome de escritorio."
+      },
+      {
+        "id": "touch-15",
+        "environment": "local-cli",
+        "steps": ["Ejecutar npm test, npm run typecheck, npm run lint y npm run build."],
+        "expected": "Los cuatro comandos terminan con código 0.",
+        "status": "passed",
+        "result": "Los cuatro terminaron con código 0 antes y después de las correcciones de revisión. Vitest completó 29 archivos, con 604 pruebas aprobadas y 2 de paridad con la CLI de Python omitidas por ausencia de .venv/bin/td3. El build generó un precache de 29 entradas."
+      },
+      {
+        "id": "touch-16",
+        "environment": "android",
+        "steps": ["Abrir el build en Chrome para Android e iniciar el gesto de Atrás del sistema en el borde físico.", "Repetir con un swipe interno de la aplicación."],
+        "expected": "El sistema controla el borde. El swipe interno mueve la capa prevista y conserva el historial del navegador.",
+        "status": "pending",
+        "result": "adb devices -l no detectó dispositivos en la pasada inicial ni al verificar el build corregido."
+      },
+      {
+        "id": "touch-17",
+        "environment": "ios",
+        "steps": ["Abrir el build en Safari de iOS y repetir la navegación por pie y encabezado, scroll y toque inmediato después de un swipe."],
+        "expected": "Los swipes y taps funcionan, el scroll vertical queda disponible y el navegador conserva sus gestos en el borde.",
+        "status": "pending",
+        "result": "Sin acceso a un iPhone físico."
+      },
+      {
+        "id": "touch-18",
+        "environment": "mobile-pwa",
+        "steps": ["Instalar la PWA en un móvil, desconectar la red, recargar y navegar con el dedo."],
+        "expected": "La PWA móvil abre sin conexión y conserva los gestos.",
+        "status": "pending",
+        "result": "Validación móvil pendiente. Touch-14 registra la prueba en PWA de escritorio."
+      },
+      {
+        "id": "touch-19",
+        "environment": "screen-reader",
+        "steps": ["Con el lector activo, abrir el editor Tónica, recorrer opciones, elegir un candidato y volver."],
+        "expected": "El lector anuncia nombre, selección y modalidad, y reconoce el foco restaurado en el invocador.",
+        "status": "pending",
+        "result": "Sin lector de pantalla disponible durante la pasada. Touch-03 registra la comprobación por teclado y árbol AX."
+      },
+      {
+        "id": "touch-20",
+        "environment": "chrome-touch",
+        "steps": ["Con un lote activo de MUTATE, abrir el editor de origen, elegir un candidato y cancelar. Repetir y aplicar.", "En Avanzado, activar la política ACOTADA y recorrer su límite de 0 a 16."],
+        "expected": "Cancelar conserva lote y selección. Cambiar el origen requiere Aplicar e invalida el lote anterior. El límite queda dentro de 0–16 y está deshabilitado fuera de ACOTADA.",
+        "status": "passed",
+        "result": "La repetición confirmó la selección al cancelar, invalidación del lote al cambiar de origen y límites de 0 a 16 en ACOTADA."
+      },
+      {
+        "id": "touch-21",
+        "environment": "chrome-touch",
+        "steps": ["Generar un lote de MUTATE, seleccionar la variante B1 y abrir la confirmación de destino A.", "Inyectar CC74 por una entrada MIDI simulada entre el último render y Aplicar.", "Comprobar el historial, volver a abrir la hoja y confirmar con el estado vigente."],
+        "expected": "La confirmación obsoleta preserva el lote y la selección, e informa que cambió el proyecto. El CC queda como única edición hasta la confirmación válida.",
+        "status": "passed",
+        "result": "Se mantuvo MUTATE con la variante B1 elegida y apareció el aviso de proyecto cambiado. Deshacer solo mostró el CC MIDI. La nueva confirmación agregó una mutación."
+      },
+      {
+        "id": "touch-22",
+        "environment": "chrome-build",
+        "steps": ["Con un banco anterior disponible, abrir Archivo y expandir Bancos locales anteriores con Enter. Pulsar Tab y luego Mayús+Tab. Colapsar y pulsar Tab de nuevo.", "Arrancar en Archivo con el modelo 5 y activar Volver con Enter. Cargar el modelo 4 directamente en el panel.", "En el modelo 1, generar un lote en MUTATE y activar Volver."],
+        "expected": "Tab va a ABRIR con la lista expandida, Mayús+Tab vuelve al resumen y Tab con la lista colapsada va al paginador. Volver de Archivo directo deja el foco en MENU. Una carga directa del panel conserva el foco inicial en el documento. La confirmación en el modelo clásico muestra fondo opaco y borde.",
+        "status": "passed",
+        "result": "Las tres comprobaciones fallaron en a730f7c y pasaron en 8f90084. Antes de la corrección, Tab volvía al inicio del diálogo, Volver dejaba el foco en el documento y el cuadro de salida tenía fondo transparente."
+      }
+    ]
+  }
 }
