@@ -19,7 +19,9 @@ import { dragValue, sliderKey, THEMES, trackDrag } from "./panel/gesture";
 import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
-import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, ValueRow } from "./panel/menu";
+import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, ValueRow } from "./panel/menu";
+import { adjacentSection, backFrom, enterScreen, needsMutationExitConfirmation, replaceSection, SECTIONS, type MenuFocus, type Route, type Screen, type Section } from "./panel/navigation";
+import type { SwipeDirection } from "./panel/swipe";
 import { MutationPanel } from "./creative-ui/mutation-panel";
 import {
   applyMutation, auditionTarget, changeSource, configureMutation, generateMutation, isCurrentSource, openMutation,
@@ -52,8 +54,8 @@ function loadTheme(): PanelTheme {
 }
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
+type Navigation = { route: Route | null; focus?: MenuFocus | undefined };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
-type Screen = "root" | "themes" | "gen" | "groove" | "fx" | "pattern" | "mutate" | "file" | "midi" | "drafts" | "import" | "pending" | "about" | "samples" | "guides";
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 /** Sesión de MUTATE y la sesión de proyecto en la que se abrió: si esa cambia, la exploración ya no vale. */
@@ -147,7 +149,14 @@ export function App() {
   const onControlChange = useRef<(cc: number, value: number) => void>(() => {});
   const [wavLoops, setWavLoops] = useState<(typeof WAV_LOOPS)[number]>(2);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [screen, setScreen] = useState<Screen | null>(() => model.opensFile ? "file" : null);
+  const [navigation, setNavigation] = useState<Navigation>(() => ({ route: model.opensFile ? enterScreen("file", null) : null }));
+  const { route } = navigation;
+  const screen = route?.screen ?? null;
+  const menuBody = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const leaveFocus = useRef<HTMLElement | null>(null);
+  const [leaveMutation, setLeaveMutation] = useState<Navigation | null>(null);
+  const leaveMutationRef = useRef<Navigation | null>(null);
   const [folder, setFolder] = useState<Folder>();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const recoverableDrafts = drafts.filter((draft) => draft.session !== sessionId);
@@ -155,11 +164,12 @@ export function App() {
   const [legacy, setLegacy] = useState(listBanks);
   const [pendingSeq, setPendingSeq] = useState<SeqImport | null>(null);
   const [destination, setDestination] = useState<PatternKey>("A");
-  // Pantalla a la que vuelve ← desde "import": la que lo abrió.
-  const [importBack, setImportBack] = useState<Screen>("root");
   const [pendingOpen, setPendingOpen] = useState<OpenRequest | null>(null);
   const [saveName, setSaveName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [menuOperation, setMenuOperationState] = useState<"input" | "operation" | null>(null);
+  const menuOperationRef = useRef<typeof menuOperation>(null);
+  const inputOrigin = useRef<{ route: Route | null; focus: MenuFocus } | null>(null);
   const [exportBatch, setExportBatch] = useState<ExportBatch | null>(null);
   const synth = useMemo(() => new AcidSynth(), []);
   const canShareSeq = useMemo(() => navigator.canShare?.({
@@ -248,7 +258,9 @@ export function App() {
   useEffect(() => {
     if (!mutationRef.current || mutationRef.current.project === sessionId) return;
     cancelMutation();
-    setScreen((s) => s === "mutate" ? null : s);
+    leaveMutationRef.current = null;
+    setLeaveMutation(null);
+    setNavigation((n) => n.route?.screen === "mutate" ? backFrom(n.route) : n);
   }, [sessionId]);
 
   useLayoutEffect(() => {
@@ -279,7 +291,7 @@ export function App() {
         setDrafts(items);
         if (!offeredRecovery.current) {
           offeredRecovery.current = true;
-          if (items.some((d) => d.session !== sessionId)) setScreen((s) => s ?? "drafts");
+          if (items.some((d) => d.session !== sessionId)) setNavigation((n) => n.route ? n : { route: enterScreen("drafts", null) });
         }
       }).catch(() => { offeredRecovery.current = true; });
     };
@@ -304,7 +316,7 @@ export function App() {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || gesturing) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || gesturing || leaveMutation) return;
       const element = event.target;
       if (element instanceof HTMLElement && (element.matches("input, textarea, select") || element.isContentEditable)) return;
       const pressed = event.key.toLowerCase();
@@ -336,7 +348,6 @@ export function App() {
     const { current: project, sessionId: projectSession } = latest.current;
     setMutation({ session: openMutation(project, newId(), key), project: projectSession });
     setMutDest(key);
-    setScreen("mutate");
   }
 
   /**
@@ -435,7 +446,7 @@ export function App() {
     synth.cue(PATTERN_KEYS.indexOf(destination));
     setKey(destination);
     setSel(null);
-    setScreen(null);
+    closeRoute();
     info(`MUTATE → ${destination}`);
   }
 
@@ -486,7 +497,7 @@ export function App() {
       return { ...p, generator, bank: generate(generator) };
     }, "generación");
     setSel(null);
-    setScreen(null);
+    closeRoute();
     info(`GEN ${seed}`);
   }
 
@@ -512,7 +523,7 @@ export function App() {
     updateBank((b) => { b.patterns[to] = clonePattern(b.patterns[key]); }, `copia del patrón ${key} en ${to}`);
     setKey(to);
     setSel(null);
-    setScreen(null);
+    closeRoute();
     info(`COPY ${key} → ${to}`);
   }
 
@@ -622,18 +633,44 @@ export function App() {
     }
   }
 
-  async function openNow(request: OpenRequest) {
+  function setMenuOperation(next: typeof menuOperation) {
+    menuOperationRef.current = next;
+    setMenuOperationState(next);
+  }
+
+  function captureOrigin(invoker = document.activeElement): { route: Route | null; focus: MenuFocus } {
+    return { route, focus: { id: invoker?.id, scrollTop: menuBody.current?.scrollTop ?? 0 } };
+  }
+
+  function restoreOperationOrigin(origin: ReturnType<typeof captureOrigin>) {
+    setNavigation((active) => active.route === origin.route ? origin : active);
+  }
+
+  async function runMenuOperation(work: () => Promise<void>, origin = captureOrigin()) {
+    if (busy || menuOperationRef.current) return;
+    setMenuOperation("operation");
     try {
-      // La exploración de MUTATE no sobrevive a otro proyecto: se descarta antes del reemplazo asíncrono.
+      await work();
+    } catch (e) {
+      fail(e);
+    } finally {
+      if (menuOperationRef.current === "operation") {
+        setMenuOperation(null);
+        restoreOperationOrigin(origin);
+      }
+    }
+  }
+
+  async function openNow(request: OpenRequest, pending: Route) {
+    try {
+      // La exploración de MUTATE no sobrevive a otro proyecto.
       discardMutation(key);
       const original = latest.current.current;
       if (!await session.open(request.project, request.target, () => latest.current.current === original, request.draft)) {
         setPendingOpen(request);
-        setScreen("pending");
+        setNavigation({ route: pending });
         return;
       }
-      // Abrir (archivo, borrador recuperado, banco local) corta la vista previa si había una: stop y después
-      // clearAudition. Sin audición de MUTATE, la reproducción normal sigue como siempre.
       if (auditionActive.current) {
         synth.stop();
         synth.clearAudition();
@@ -649,21 +686,22 @@ export function App() {
       setPendingOpen(null);
       setPendingSeq(null);
       setSaveName(null);
-      setScreen(null);
+      closeRoute();
       info(`Abierto «${request.project.bank.name}»`);
     } catch (e) {
       fail(e);
     }
   }
 
-  function requestOpen(request: OpenRequest) {
+  async function requestOpen(request: OpenRequest, origin: ReturnType<typeof captureOrigin>) {
+    const pending = enterScreen("pending", origin.route, origin.focus);
     if (latest.current.dirty) {
       setPendingOpen(request);
-      setScreen("pending");
-    } else void openNow(request);
+      setNavigation({ route: pending });
+    } else await openNow(request, pending);
   }
 
-  async function readProject(file: File, handle?: FileTarget["file"]) {
+  async function readProject(file: File, origin: ReturnType<typeof captureOrigin>, handle?: FileTarget["file"]) {
     const text = await file.text();
     const { project, migrated } = parseProjectText(text, loadOpts(), legacyBpm());
     let fileTarget: FileTarget | null = null;
@@ -672,62 +710,80 @@ export function App() {
       const remembered = await getSavedTarget(project.id, handle).catch(() => undefined);
       if (remembered?.folder) fileTarget.folder = remembered.folder;
     }
-    requestOpen({ project, target: fileTarget });
+    await requestOpen({ project, target: fileTarget }, origin);
   }
 
-  async function chooseProject() {
-    if (!pickers.showOpenFilePicker) return fileInput.current?.click();
-    try {
-      const [handle] = await pickers.showOpenFilePicker({
-        types: [{ description: "Proyecto o banco JSON", accept: { "application/json": [".json"] } }],
-      });
-      if (handle) await readProject(await handle.getFile(), handle);
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "SecurityError") fileInput.current?.click();
-      else fail(e);
-    }
+  function chooseInput(origin: ReturnType<typeof captureOrigin>) {
+    if (!fileInput.current) return;
+    inputOrigin.current = origin;
+    setMenuOperation("input");
+    fileInput.current.click();
+  }
+
+  function clearInput(restore: boolean) {
+    const origin = inputOrigin.current;
+    inputOrigin.current = null;
+    if (menuOperationRef.current === "input") setMenuOperation(null);
+    if (restore && origin) restoreOperationOrigin(origin);
+  }
+
+  async function chooseProject(invoker: HTMLElement) {
+    const origin = captureOrigin(invoker);
+    if (busy || menuOperationRef.current) return;
+    if (!pickers.showOpenFilePicker) return chooseInput(origin);
+    await runMenuOperation(async () => {
+      try {
+        const [handle] = await pickers.showOpenFilePicker!({
+          types: [{ description: "Proyecto o banco JSON", accept: { "application/json": [".json"] } }],
+        });
+        if (handle) await readProject(await handle.getFile(), origin, handle);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "SecurityError") chooseInput(origin);
+        else throw e;
+      }
+    }, origin);
   }
 
   async function onImport(input: HTMLInputElement) {
     const file = input.files?.[0];
+    const origin = inputOrigin.current ?? captureOrigin(document.getElementById("file-import") ?? undefined);
     input.value = "";
+    clearInput(!file);
     if (!file) return;
-    try {
-      if (!file.name.toLowerCase().endsWith(".seq")) return await readProject(file);
+    await runMenuOperation(async () => {
+      if (!file.name.toLowerCase().endsWith(".seq")) return readProject(file, origin);
       const imported = await importFile(file);
-      if (imported.kind === "pattern") {
-        offerImport(imported, "root");
-      }
-    } catch (e) {
-      fail(e);
-    }
+      if (imported.kind === "pattern") offerImport(imported, origin);
+    }, origin);
   }
 
-  function offerImport(seq: SeqImport, back: Screen) {
+  function offerImport(seq: SeqImport, origin: ReturnType<typeof captureOrigin>) {
     setPendingSeq(seq);
     setDestination(key);
-    setImportBack(back);
-    setScreen("import");
+    setNavigation({ route: enterScreen("import", origin.route, origin.focus) });
   }
 
-  async function chooseFolder() {
-    try {
+  async function chooseFolder(invoker: HTMLElement) {
+    await runMenuOperation(async () => {
       if (!pickers.showDirectoryPicker) throw new Error("Selector de carpetas no disponible. Podés descargar una copia.");
       const selected = await pickers.showDirectoryPicker({ mode: "readwrite" });
       setFolder(selected);
       await putFolder(selected).catch(() => info("Carpeta disponible durante esta sesión"));
-    } catch (e) {
-      fail(e);
-    }
+    }, captureOrigin(invoker));
   }
 
-  async function save(asName?: string) {
-    if (busy) return;
-    if (!target && asName === undefined) {
-      setScreen("file");
-      setSaveName(`${bank.name}.acidlab.json`);
-      return;
-    }
+  function startSave(invoker?: HTMLElement) {
+    const origin = captureOrigin(invoker);
+    const parent = origin.route ?? enterScreen("file", null, origin.focus);
+    setSaveName(`${bank.name}.acidlab.json`);
+    setNavigation({ route: enterScreen("save", parent, origin.route ? origin.focus : undefined) });
+  }
+
+  async function save(asName?: string, invoker?: HTMLElement) {
+    if (busy || menuOperationRef.current) return;
+    if (!target && asName === undefined) return startSave(invoker);
+    const origin = captureOrigin(invoker);
+    const pending = screen === "pending" ? route : screen === "save" && route?.parent?.screen === "pending" ? route.parent : null;
     setBusy(true);
     const snapshot = current;
     try {
@@ -739,7 +795,8 @@ export function App() {
       const result = await writeProject(folder, name, snapshot, previous);
       session.markSaved(snapshot, result);
       setSaveName(null);
-      if (screen === "file") setScreen(null);
+      if (screen === "save" && route) setNavigation(backFrom(route));
+      if (screen === "file") closeRoute();
       const place = result.folder?.name ?? result.name;
       info(`WRITE OK · ${place}`);
       try {
@@ -747,17 +804,19 @@ export function App() {
       } catch {
         info(`Guardado en ${place}. El destino quedó disponible en esta sesión.`);
       }
-      if (pendingOpen && projectText(latest.current.current) === projectText(snapshot)) await openNow(pendingOpen);
+      if (pendingOpen && pending && projectText(latest.current.current) === projectText(snapshot)) await openNow(pendingOpen, pending);
     } catch (e) {
-      setScreen("file");
+      if (!route) setNavigation({ route: enterScreen("file", null, origin.focus) });
       fail(e);
     } finally {
       setBusy(false);
+      restoreOperationOrigin(origin);
     }
   }
 
-  async function exportPatterns(retry = false) {
-    if (busy) return;
+  async function exportPatterns(invoker: HTMLElement, retry = false) {
+    if (busy || menuOperationRef.current) return;
+    const origin = captureOrigin(invoker);
     setBusy(true);
     const batch = retry && exportBatch ? exportBatch : createExport(seqFiles(current.bank));
     try {
@@ -771,27 +830,24 @@ export function App() {
       fail(e);
     } finally {
       setBusy(false);
+      restoreOperationOrigin(origin);
     }
   }
 
-  async function sharePatterns() {
-    try {
+  async function sharePatterns(invoker: HTMLElement) {
+    await runMenuOperation(async () => {
       const result = await deliver(seqFiles(bank), bank.name);
       if (result !== "cancelled") info(result === "shared" ? "4 patrones compartidos" : "Descarga iniciada");
-    } catch (e) {
-      fail(e);
-    }
+    }, captureOrigin(invoker));
   }
 
   /** Sin `only` exporta el banco entero. */
-  async function exportMidi(only?: PatternKey) {
-    try {
+  async function exportMidi(invoker: HTMLElement, only?: PatternKey) {
+    await runMenuOperation(async () => {
       const file = midiFile(bank, bpm, only, swing);
       const result = await deliver([file], file.name);
       if (result !== "cancelled") info(result === "shared" ? `${file.name} compartido` : "MIDI ↓");
-    } catch (e) {
-      fail(e);
-    }
+    }, captureOrigin(invoker));
   }
 
   function wavLoopsStep(by: 1 | -1) {
@@ -803,8 +859,9 @@ export function App() {
     Math.round(loopsDuration(wavPatterns(only), bpm, wavLoops) + renderTail(current.tone, bpm));
 
   /** Sin `only` exporta el banco entero. */
-  async function exportWav(only?: PatternKey) {
-    if (busy) return;
+  async function exportWav(invoker: HTMLElement, only?: PatternKey) {
+    if (busy || menuOperationRef.current) return;
+    const origin = captureOrigin(invoker);
     setBusy(true);
     try {
       info("Generando WAV…");
@@ -819,33 +876,91 @@ export function App() {
       fail(e);
     } finally {
       setBusy(false);
+      restoreOperationOrigin(origin);
     }
   }
 
-  async function downloadZip() {
-    try {
+  async function downloadZip(invoker: HTMLElement) {
+    await runMenuOperation(async () => {
       download(await zipFiles(seqFiles(bank), `${bank.name}-patrones.zip`));
       info("ZIP ↓");
-    } catch (e) {
-      fail(e);
+    }, captureOrigin(invoker));
+  }
+
+  // El último invocador vive en el panel, aunque se cierre desde una pantalla hija.
+  function closeRoute() {
+    let origin = route;
+    while (origin?.parent) origin = origin.parent;
+    setNavigation({ route: null, focus: origin?.invoker });
+  }
+
+  useLayoutEffect(() => {
+    if (route) return;
+    const invoker = navigation.focus?.id ? document.getElementById(navigation.focus.id) : null;
+    if (invoker instanceof HTMLElement) invoker.focus({ preventScroll: true });
+    else if (navigation.focus) menuButton.current?.focus({ preventScroll: true });
+  }, [route, navigation.focus]);
+
+  function closeMenu() {
+    if (busy || menuOperationRef.current || leaveMutationRef.current) return;
+    if (screen === "mutate") cancelMutation();
+    setPendingSeq(null);
+    setPendingOpen(null);
+    setSaveName(null);
+    closeRoute();
+  }
+
+  function navigateTo(next: Navigation) {
+    if (next.route?.screen === "mutate") openMutate();
+    else if (screen === "mutate") cancelMutation();
+    setNavigation(next);
+  }
+
+  function requestNavigation(next: Navigation) {
+    if (busy || menuOperationRef.current || leaveMutationRef.current) return;
+    if (screen !== "mutate" || !needsMutationExitConfirmation(mutationRef.current?.session ?? null)) {
+      navigateTo(next);
+      return;
+    }
+    leaveFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    leaveMutationRef.current = next;
+    setLeaveMutation(next);
+  }
+
+  function resolveMutationExit(confirmed: boolean) {
+    const next = leaveMutationRef.current;
+    if (!next) return;
+    leaveMutationRef.current = null;
+    setLeaveMutation(null);
+    if (confirmed) {
+      leaveFocus.current = null;
+      navigateTo(next);
     }
   }
 
-  function closeMenu() {
-    if (screen === "mutate") cancelMutation();
-    if (screen === "import") setPendingSeq(null);
-    if (screen === "pending") setPendingOpen(null);
-    setSaveName(null);
-    setScreen(null);
+  useLayoutEffect(() => {
+    if (leaveMutation || !leaveFocus.current) return;
+    leaveFocus.current.focus({ preventScroll: true });
+    leaveFocus.current = null;
+  }, [leaveMutation]);
+
+  function openSection(section: Section, invoker: HTMLElement) {
+    const origin = captureOrigin(invoker);
+    requestNavigation({ route: enterScreen(section, origin.route, origin.focus) });
+  }
+
+  function pageMenu(direction: SwipeDirection) {
+    if (!route || !section) return;
+    const next = adjacentSection(section.screen, direction);
+    if (next) requestNavigation({ route: replaceSection(route, next) });
   }
 
   function backMenu() {
-    if (screen === "root") return closeMenu();
-    if (screen === "mutate") cancelMutation();
+    if (!route || busy || menuOperationRef.current || leaveMutationRef.current) return;
     if (screen === "import") setPendingSeq(null);
     if (screen === "pending") setPendingOpen(null);
-    setSaveName(null);
-    setScreen(screen === "import" ? importBack : "root");
+    if (screen === "save") setSaveName(null);
+    requestNavigation(backFrom(route));
   }
 
   function changeTheme(next: PanelTheme) {
@@ -854,7 +969,8 @@ export function App() {
     const url = new URL(location.href);
     url.searchParams.set("theme", next);
     window.history.replaceState(null, "", url);
-    setScreen(getPanelTheme(next).opensFile ? "file" : null);
+    if (getPanelTheme(next).opensFile) setNavigation({ route: enterScreen("file", null) });
+    else closeRoute();
   }
 
   function densityStep(by: number) {
@@ -872,34 +988,48 @@ export function App() {
   const themeLabel = `${model.id} · ${model.label}`;
   const negro = theme === "negro";
 
+  const section = SECTIONS.find((entry) => entry.screen === screen);
+  const menuBlocked = busy || menuOperation !== null;
+
+  const toast = msg?.error && <div class="toast" role="alert">
+    <span>{msg.text}</span><button aria-label="Cerrar aviso" onClick={() => setMsg(null)}>✕</button>
+  </div>;
+
   function renderMenu() {
-    if (!screen) return null;
-    const titles: Record<Screen, string> = {
-      root: "MENÚ", themes: "MATERIAL", gen: "GENERADOR", pattern: `PATRÓN ${key}`, mutate: "MUTATE", file: "ARCHIVO", midi: "MIDI · TD-3", drafts: "BORRADORES",
-      import: "IMPORTAR .SEQ", pending: "SIN GUARDAR", about: "ACERCA DE",
-      samples: "EJEMPLOS", guides: "GUÍAS", groove: "TEMPO Y SWING", fx: "EFECTOS",
+    if (!route) return null;
+    const titles: Partial<Record<Screen, string>> = {
+      root: "MENÚ", pattern: `PATRÓN ${key}`, midi: "MIDI · TD-3", import: "IMPORTAR .SEQ",
+      pending: "SIN GUARDAR", save: "GUARDAR COMO",
+    };
+    const menuDetails: Record<Section, string> = {
+      gen: `${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`,
+      pattern: `Rotar, transponer, copiar y limpiar ${key}`,
+      mutate: `Variantes de ${key} para escuchar antes de aplicar`,
+      groove: `${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`,
+      fx: `Delay ${current.tone.delayEnabled ? current.tone.delayDivision : "apagado"} · compresor ${onOff(current.tone.compEnabled).toLowerCase()}`,
+      file: target ? target.name : "Proyecto · exportar .seq, .mid y .wav",
+      samples: `${SAMPLES.length} patrones de referencia`,
+      guides: `${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`,
+      midi: "Enviar al TD-3 y entrada CC · experimental",
+      drafts: `${recoverableDrafts.length} recuperable${recoverableDrafts.length === 1 ? "" : "s"}`,
+      themes: "Elegir modelo del panel",
+      about: `Versión ${version}`,
     };
     return (
-      <MenuShell title={titles[screen]} footer={bank.name} onBack={backMenu} onClose={closeMenu}>
+      <MenuShell route={route} title={titles[route.screen] ?? section!.label} footer={bank.name}
+        onBack={backMenu} onClose={closeMenu} onEscape={screen === "save" ? backMenu : closeMenu}
+        bodyRef={menuBody} focus={navigation.focus} navigationBlocked={menuBlocked} covered={!!leaveMutation} notice={toast}
+        pager={section && {
+          label: section.label,
+          previous: adjacentSection(section.screen, "right") !== null,
+          next: adjacentSection(section.screen, "left") !== null,
+          onPage: pageMenu,
+        }}>
         {screen === "root" && <div class="m-sections"><div class="m-list">
-          <MenuItem label="GENERADOR" sub={`${opts.tonic} ${SCALES[opts.scale].label.toLowerCase()} · ${STYLES[opts.style].label.toLowerCase()}`} onClick={() => setScreen("gen")} />
-          <MenuItem label="PATRÓN" sub={`Rotar, transponer, copiar y limpiar ${key}`} onClick={() => setScreen("pattern")} />
-          <MenuItem label="MUTATE" sub={`Variantes de ${key} para escuchar antes de aplicar`} onClick={openMutate} />
-          <MenuItem label="TEMPO Y SWING" sub={`${bpm} BPM · swing ${percent(swing)} · gate ${percent(gate)}`} onClick={() => setScreen("groove")} />
-          <MenuItem label="EFECTOS" sub={`Delay ${current.tone.delayEnabled ? current.tone.delayDivision : "apagado"} · compresor ${current.tone.compEnabled ? "encendido" : "apagado"}`} onClick={() => setScreen("fx")} />
-          <MenuItem label="ARCHIVO" sub={target ? target.name : "Proyecto · exportar .seq, .mid y .wav"} onClick={() => setScreen("file")} />
-          <MenuItem label="EJEMPLOS" sub={`${SAMPLES.length} patrones de referencia`} onClick={() => setScreen("samples")} />
-          <MenuItem label="GUÍAS" sub={`${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`} onClick={() => setScreen("guides")} />
-          <MenuItem label="MIDI" sub="Enviar al TD-3 y entrada CC · experimental" onClick={() => setScreen("midi")} />
-          <MenuItem label="BORRADORES" sub={`${recoverableDrafts.length} recuperable${recoverableDrafts.length === 1 ? "" : "s"}`} onClick={() => setScreen("drafts")} />
-        </div><div class="m-file-group">
-          <h2 class="m-group-title">Panel</h2>
-          <div class="m-list"><MenuItem label="MATERIAL" sub="Elegir modelo del panel" value={themeLabel} onClick={() => setScreen("themes")} /></div>
-        </div><div class="m-file-group">
-          <h2 class="m-group-title">App</h2>
-          <div class="m-list"><MenuItem label="ACERCA DE" sub={`Versión ${version}`} onClick={() => setScreen("about")} /></div>
+          {SECTIONS.map(({ screen: sibling, label }) => <MenuItem key={sibling} id={`menu-entry-${sibling}`}
+            label={label} sub={menuDetails[sibling]} value={sibling === "themes" ? themeLabel : undefined}
+            onClick={(e) => openSection(sibling, e.currentTarget)} />)}
         </div></div>}
-
         {screen === "about" && <div class="m-fill">
           <div class="m-list">
             <InfoRow label="APP" value="Acidlab 303" />
@@ -910,9 +1040,9 @@ export function App() {
         </div>}
 
         {screen === "samples" && <div class="m-list">
-          {SAMPLES.map((s) => "error" in s
+          {SAMPLES.map((s, index) => "error" in s
             ? <ActionRow key={s.file} label={s.title} sub={`${s.detail} · ${s.error}`} disabled onClick={() => {}} />
-            : <ActionRow key={s.file} label={s.title} sub={s.detail} onClick={() => offerImport(s.imported, "samples")} />)}
+            : <ActionRow key={s.file} id={`sample-${index}`} label={s.title} sub={s.detail} onClick={(e) => offerImport(s.imported, captureOrigin(e.currentTarget))} />)}
         </div>}
 
         {screen === "guides" && <div class="m-sections">
@@ -997,49 +1127,54 @@ export function App() {
             {PATTERN_KEYS.filter((k) => k !== key).map((k) => <ActionRow key={k} label={`Copiar en ${k}`} sub={`Reemplaza el patrón ${k}`} onClick={() => copyPattern(k)} />)}
             <ActionRow label={`Limpiar ${key}`} sub="Todos los pasos en silencio" onClick={() => {
               changePattern(clearPattern, `limpieza del patrón ${key}`);
-              setScreen(null);
+              closeRoute();
               info(`CLEAR ${key}`);
             }} />
           </div></div>
           <MenuNote>Todas las operaciones se pueden deshacer.</MenuNote>
         </div>}
 
-        {screen === "file" && <div class="m-sections">
-          <div class="m-file-group"><h2 class="m-group-title">Proyecto</h2><div class="m-list">
-          <ActionRow label="Carpeta de trabajo" sub={folder?.name ?? "Sin carpeta · elegir"} disabled={!pickers.showDirectoryPicker || busy} onClick={() => void chooseFolder()} />
-          <ActionRow label="Abrir proyecto" sub=".acidlab.json o banco .json" disabled={busy} onClick={() => void chooseProject()} />
-          <ActionRow label="Guardar" sub={target ? target.name : "Elegir nombre y carpeta"} disabled={busy} onClick={() => void save()} />
-          <ActionRow label="Guardar como" sub={`${bank.name}.acidlab.json`} disabled={busy} onClick={() => setSaveName(`${bank.name}.acidlab.json`)} />
-          <ActionRow label="Descargar proyecto" sub={target?.name ?? `${bank.name}.acidlab.json`} onClick={() => { download(projectFile(current)); info("Descarga iniciada"); }} />
-          </div>
-          {saveName !== null && <form class="m-form" onSubmit={(e) => { e.preventDefault(); void save(saveName); }}>
+          {screen === "save" && saveName !== null && <form class="m-form" onSubmit={(e) => { e.preventDefault(); void save(saveName); }}>
             <label class="m-field">NOMBRE DE ARCHIVO
-              <input type="text" required maxLength={100} value={saveName} onInput={(e) => setSaveName(e.currentTarget.value)} />
+              <input type="text" autoFocus required maxLength={100} value={saveName} onInput={(e) => setSaveName(e.currentTarget.value)} />
             </label>
             {!folder && <MenuNote>Elegí una carpeta de trabajo para guardar, o descargá el proyecto.</MenuNote>}
+            <ActionRow id="folder" label="Carpeta de trabajo" sub={folder?.name ?? "Sin carpeta · elegir"}
+              disabled={!pickers.showDirectoryPicker || menuBlocked} onClick={(e) => void chooseFolder(e.currentTarget)} />
+            <ActionRow label="Descargar proyecto" onClick={() => { download(projectFile(current)); info("Descarga iniciada"); }} />
             <div class="m-form-row">
-              <button type="button" class="m-secondary" onClick={() => setSaveName(null)}>CANCELAR</button>
-              <PrimaryButton type="submit" disabled={busy || !folder}>GUARDAR</PrimaryButton>
+              <button type="button" class="m-secondary" disabled={menuBlocked} onClick={backMenu}>CANCELAR</button>
+              <PrimaryButton type="submit" disabled={menuBlocked || !folder}>GUARDAR</PrimaryButton>
             </div>
           </form>}
+
+        {screen === "file" && <div class="m-sections">
+          <div class="m-file-group"><h2 class="m-group-title">Proyecto</h2><div class="m-list">
+          <ActionRow id="folder" label="Carpeta de trabajo" sub={folder?.name ?? "Sin carpeta · elegir"} disabled={!pickers.showDirectoryPicker || menuBlocked} onClick={(e) => void chooseFolder(e.currentTarget)} />
+          <ActionRow id="file-open" label="Abrir proyecto" sub=".acidlab.json o banco .json" disabled={menuBlocked} onClick={(e) => void chooseProject(e.currentTarget)} />
+          <ActionRow id="file-save" label="Guardar" sub={target ? target.name : "Elegir nombre y carpeta"} disabled={menuBlocked} onClick={(e) => void save(undefined, e.currentTarget)} />
+          <ActionRow id="file-save-as" label="Guardar como" sub={`${bank.name}.acidlab.json`} disabled={menuBlocked} onClick={(e) => startSave(e.currentTarget)} />
+          <ActionRow label="Descargar proyecto" sub={target?.name ?? `${bank.name}.acidlab.json`} onClick={() => { download(projectFile(current)); info("Descarga iniciada"); }} />
+          </div>
           </div>
           <div class="m-file-group"><h2 class="m-group-title">Patrones .seq</h2><div class="m-list">
-          <ActionRow label="Importar .seq" sub="a un patrón A–D" disabled={busy} onClick={() => fileInput.current?.click()} />
-          <ActionRow label="Exportar A–D" sub={folder ? `4 × .seq para SynthTribe en ${folder.name}` : "4 × .seq · requiere carpeta"} disabled={!folder || busy} onClick={() => void exportPatterns()} />
-          {exportBatch && <ActionRow label="Reintentar pendientes"
+          <ActionRow id="file-import" label="Importar .seq" sub="a un patrón A–D" disabled={menuBlocked}
+            onClick={(e) => chooseInput(captureOrigin(e.currentTarget))} />
+          <ActionRow id="seq-export" label="Exportar A–D" sub={folder ? `4 × .seq para SynthTribe en ${folder.name}` : "4 × .seq · requiere carpeta"} disabled={!folder || busy} onClick={(e) => void exportPatterns(e.currentTarget)} />
+          {exportBatch && <ActionRow id="seq-retry" label="Reintentar pendientes"
             sub={`${exportBatch.written} de 4 escritos${exportBatch.written > 0 ? ` · ${exportBatch.files.slice(0, exportBatch.written).map((f) => f.name).join(", ")}` : ""}`}
-            disabled={!folder || busy} onClick={() => void exportPatterns(true)} />}
-          <ActionRow label="Descargar ZIP" sub="patrones A–D" onClick={() => void downloadZip()} />
-          {canShareSeq && <ActionRow label="Compartir .seq" sub="Drive, Telegram…" onClick={() => void sharePatterns()} />}
+            disabled={!folder || busy} onClick={(e) => void exportPatterns(e.currentTarget, true)} />}
+          <ActionRow id="seq-zip" label="Descargar ZIP" sub="patrones A–D" onClick={(e) => void downloadZip(e.currentTarget)} />
+          {canShareSeq && <ActionRow id="seq-share" label="Compartir .seq" sub="Drive, Telegram…" onClick={(e) => void sharePatterns(e.currentTarget)} />}
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">MIDI .mid</h2><div class="m-list">
-          <ActionRow label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · swing ${percent(swing)} · ${bank.name}-${key}.mid`} onClick={() => void exportMidi(key)} />
-          <ActionRow label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · swing ${percent(swing)} · ${bank.name}.mid`} onClick={() => void exportMidi()} />
+          <ActionRow id="midi-export" label={`Exportar ${key} a .mid`} sub={`${bpm} BPM · swing ${percent(swing)} · ${bank.name}-${key}.mid`} onClick={(e) => void exportMidi(e.currentTarget, key)} />
+          <ActionRow id="midi-export-all" label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · swing ${percent(swing)} · ${bank.name}.mid`} onClick={(e) => void exportMidi(e.currentTarget)} />
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">Audio .wav</h2><div class="m-list">
           <ValueRow label="VUELTAS" value={String(wavLoops)} onClick={() => wavLoopsStep(1)} onPrev={() => wavLoopsStep(-1)} />
-          <ActionRow label={`Exportar ${key} a .wav`} sub={`${wavSeconds(key)} s · ${bank.name}-${key}.wav`} disabled={busy} onClick={() => void exportWav(key)} />
-          <ActionRow label="Exportar A–D a .wav" sub={`A→B→C→D · ${wavSeconds()} s · ${bank.name}.wav`} disabled={busy} onClick={() => void exportWav()} />
+          <ActionRow id="wav-export" label={`Exportar ${key} a .wav`} sub={`${wavSeconds(key)} s · ${bank.name}-${key}.wav`} disabled={busy} onClick={(e) => void exportWav(e.currentTarget, key)} />
+          <ActionRow id="wav-export-all" label="Exportar A–D a .wav" sub={`A→B→C→D · ${wavSeconds()} s · ${bank.name}.wav`} disabled={busy} onClick={(e) => void exportWav(e.currentTarget)} />
           </div>
           <MenuNote>Suena como la escucha: timbre, tempo, swing, gate, volumen y, si están activos, efectos, bombo y hats. Con delay, suma su cola al final. Si los picos se pasan, baja el nivel de todo el archivo para no recortar.</MenuNote>
           </div>
@@ -1049,7 +1184,10 @@ export function App() {
             {legacy.map((b) => <div class="m-draft" key={b.name}>
               <span class="m-draft-name">{b.name}</span>
               <span class="m-draft-actions">
-                <button class="m-secondary" onClick={() => requestOpen({ project: parseProjectText(JSON.stringify(b), loadOpts(), legacyBpm()).project, target: null })}>ABRIR</button>
+                <button class="m-secondary" id={`bank-open-${b.name}`} disabled={menuBlocked} onClick={(e) => {
+                  const origin = captureOrigin(e.currentTarget);
+                  void runMenuOperation(() => requestOpen({ project: parseProjectText(JSON.stringify(b), loadOpts(), legacyBpm()).project, target: null }, origin), origin);
+                }}>ABRIR</button>
                 <button class="m-secondary" aria-label={`Borrar ${b.name}`} onClick={() => {
                   if (!confirm(`¿Borrar «${b.name}» de los bancos locales anteriores?`)) return;
                   if (deleteBank(b.name)) setLegacy(listBanks());
@@ -1065,7 +1203,7 @@ export function App() {
           destination={mutDest} currentSourceValid={mutationValid} soundingId={soundingId} pendingAudition={playing && pendingAudition} revision={projectRevision(current)}
           onSourceChange={mutationSourceChange} onConfigChange={mutationConfigChange} onGenerate={mutationGenerate}
           onSelect={mutationSelect} onDestinationChange={setMutDest} onApply={mutationApply}
-          onCancel={() => { cancelMutation(); setScreen(null); }}
+          onCancel={() => { cancelMutation(); closeRoute(); }}
           playing={playing} onTogglePlay={() => void togglePlay()} />}
 
         {screen === "midi" && <MidiPanel pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
@@ -1079,7 +1217,10 @@ export function App() {
                 <span class="m-draft-name">{draft.project.bank.name}</span>
                 <span class="m-sub">{new Date(draft.updated).toLocaleString()}</span>
               </span>
-              <button class="m-secondary" disabled={busy} onClick={() => requestOpen({ project: draft.project, target: null, draft })}>RECUPERAR</button>
+              <button class="m-secondary" id={`draft-recover-${draft.project.id}-${draft.session}`} disabled={menuBlocked} onClick={(e) => {
+                const origin = captureOrigin(e.currentTarget);
+                void runMenuOperation(() => requestOpen({ project: draft.project, target: null, draft }, origin), origin);
+              }}>RECUPERAR</button>
             </div>)}
           </div>
           <div class="m-spacer" />
@@ -1099,7 +1240,7 @@ export function App() {
             setKey(destination);
             setSel(null);
             setPendingSeq(null);
-            setScreen(null);
+            closeRoute();
             info(`IMPORT → ${destination}`);
           }}>IMPORTAR EN {destination}</PrimaryButton>
         </div>}
@@ -1107,11 +1248,11 @@ export function App() {
         {screen === "pending" && pendingOpen && <div class="m-fill">
           <MenuNote>Guardá esta sesión antes de abrir «{pendingOpen.project.bank.name}» o seguí editando.</MenuNote>
           <div class="m-list">
-            <ActionRow label="Abrir y conservar borrador" sub="Los cambios quedan en BORRADORES" disabled={busy} onClick={() => void openNow(pendingOpen)} />
+            <ActionRow id="pending-keep" label="Abrir y conservar borrador" sub="Los cambios quedan en BORRADORES" disabled={menuBlocked} onClick={(e) => void runMenuOperation(() => openNow(pendingOpen, route), captureOrigin(e.currentTarget))} />
             <ActionRow label="Seguir editando" disabled={busy} onClick={closeMenu} />
           </div>
           <div class="m-spacer" />
-          <PrimaryButton disabled={busy} onClick={() => void save()}>GUARDAR Y ABRIR</PrimaryButton>
+          <PrimaryButton id="pending-save" disabled={menuBlocked} onClick={(e) => void save(undefined, e.currentTarget)}>GUARDAR Y ABRIR</PrimaryButton>
         </div>}
       </MenuShell>
     );
@@ -1127,7 +1268,8 @@ export function App() {
           <span class="b-sub">BASS LINE</span>
         </div>
         {model.unified && <Scope synth={synth} playing={playing && !screen} />}
-        <button class="btn menu-btn" aria-haspopup="dialog" onClick={() => setScreen("root")}>
+        <button class="btn menu-btn" id="panel-menu" ref={menuButton} aria-haspopup="dialog"
+          onClick={(e) => setNavigation({ route: enterScreen("root", null, captureOrigin(e.currentTarget).focus) })}>
           MENU{recoverableDrafts.length > 0 && <span class="menu-dot" aria-label="Hay borradores" />}
         </button>
       </header>
@@ -1342,19 +1484,18 @@ export function App() {
           onClick={() => { move("undo"); info("UNDO"); }}><span class="transport-mark" aria-hidden="true">↶</span>UNDO</button>
         <button class="btn" disabled={!redo || gesturing} aria-label={redo ? `Rehacer ${redo}` : "Rehacer"} title={redo}
           onClick={() => { move("redo"); info("REDO"); }}><span class="transport-mark" aria-hidden="true">↷</span>REDO</button>
-        <button class="btn" disabled={busy} aria-label="Guardar (write)" onClick={() => void save()}><span class="transport-mark" aria-hidden="true">↓</span>WRITE
+        <button class="btn" id="panel-write" disabled={busy} aria-label="Guardar (write)" onClick={(e) => void save(undefined, e.currentTarget)}><span class="transport-mark" aria-hidden="true">↓</span>WRITE
           {dirty && <span class="write-dot" aria-hidden="true" />}</button>
       </section>
 
       </div>
 
-      {msg?.error && <div class="toast" role="alert">
-        <span>{msg.text}</span><button aria-label="Cerrar aviso" onClick={() => setMsg(null)}>✕</button>
-      </div>}
+      {!route && toast}
 
       {renderMenu()}
+      {leaveMutation && <MenuConfirmation onCancel={() => resolveMutationExit(false)} onConfirm={() => resolveMutationExit(true)} />}
 
-      <input ref={fileInput} type="file" accept=".seq,.json,application/json" hidden onChange={(e) => void onImport(e.currentTarget)} />
+      <input ref={fileInput} type="file" accept=".seq,.json,application/json" hidden onCancel={() => clearInput(true)} onChange={(e) => void onImport(e.currentTarget)} />
     </main>
   );
 }
