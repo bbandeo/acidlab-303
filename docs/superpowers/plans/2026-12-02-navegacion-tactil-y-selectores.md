@@ -55,9 +55,9 @@ Recorrido local en Chrome a 390 × 844 CSS px con emulación táctil. Se abriero
 
 **Archivos.** Crear `web/src/panel/swipe.ts` y `web/tests/swipe.test.ts`. Mantener `web/src/panel/gesture.ts` como implementación del arrastre vertical del instrumento.
 
-- [ ] Escribir pruebas de tabla para `swipeDirection(dx: number, dy: number): "left" | "right" | null`: (−48,32) → left, (48,32) → right, (47,0), (48,33) y (0,80) → null. Ejecutar desde `web/` con `npm test -- tests/swipe.test.ts` y comprobar fallo por módulo ausente.
-- [ ] Exponer `bindSwipeSurface(el: HTMLElement, onSwipe: (direction: "left" | "right") => void): () => void`. Escuchar solo secuencias originadas en la parte libre registrada. Seguir el ID hasta el fin incluso al salir de la franja. Filtrar botones, editores, sliders y descendientes interactivos antes de capturar. Detectar el segundo puntero aunque toque fuera. Dar de baja listeners y captura al terminar o desmontar.
-- [ ] Probar como secuencias de eventos el bloqueo vertical irreversible, borde de 23 px, mouse, lápiz, pérdida de captura, dos dedos, desmontaje y dos gestos sucesivos. Suprimir solo el click de compatibilidad producido por el swipe consumido. El siguiente tap independiente debe funcionar. Repetir el comando hasta verde.
+- [x] Escribir pruebas de tabla para `swipeDirection(dx: number, dy: number): "left" | "right" | null`: (−48,32) → left, (48,32) → right, (47,0), (48,33) y (0,80) → null. Ejecutar desde `web/` con `npm test -- tests/swipe.test.ts` y comprobar fallo por módulo ausente.
+- [x] Exponer `bindSwipeSurface(el: HTMLElement, onSwipe: (direction: "left" | "right") => void): () => void`. Escuchar solo secuencias originadas en la parte libre registrada. Seguir el ID hasta el fin incluso al salir de la franja. Filtrar botones, editores, sliders y descendientes interactivos antes de capturar. Detectar el segundo puntero aunque toque fuera. Dar de baja listeners y captura al terminar o desmontar.
+- [x] Probar como secuencias de eventos el bloqueo vertical irreversible, borde de 23 px, mouse, lápiz, pérdida de captura, dos dedos, desmontaje y dos gestos sucesivos. Suprimir solo el click de compatibilidad producido por el swipe consumido. El siguiente tap independiente debe funcionar. Repetir el comando hasta verde.
 
 ## Tarea 2 · Navegar entre secciones y volver al origen
 
