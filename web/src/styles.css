@@ -606,3 +606,134 @@ h1 { margin: 0; font: inherit; }
 }
 .m-menu-confirm-card h2 { margin: 0; font: inherit; }
 .m-menu-confirm-card button { min-height: 44px; }
+
+/* Edición de atributos en el panel y en el menú. */
+.value-control .m-row-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.value-control .m-row-label, .m-switch .m-row-label { text-transform: uppercase; }
+.value-control-chev { flex: none; color: var(--ink-2, #b6b0a7); }
+.value-control:disabled { opacity: .4; cursor: default; }
+.m-switch[aria-checked="false"] .m-row-value { color: var(--ink-2, #b6b0a7); }
+.m-select { min-height: 44px; }
+[data-layout="unified"] .quick-gen > .quick-value-control {
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+}
+.quick-value-control strong { color: inherit; }
+.quick-value-control .value-control-chev { position: absolute; top: 3px; right: 4px; }
+
+.value-editor-mount {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.value-editor-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  background: #000b;
+  pointer-events: auto;
+}
+.value-editor {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 440px);
+  max-height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line-2, #ffffff21);
+  border-radius: 7px;
+  background: var(--sheet, #0c0c0c);
+  color: var(--ink, #ede9e2);
+  font: 500 13px var(--mono);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.value-editor-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-2, #ffffff21);
+}
+.value-editor-head .m-back { min-height: 44px; }
+.value-editor-title {
+  flex: 1;
+  align-content: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--red);
+  font: 700 13px var(--mono);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.value-editor-body {
+  min-height: 88px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.value-editor-current {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5em .9em;
+  margin: 8px 0 12px;
+  color: var(--ink-2, #b6b0a7);
+}
+.value-editor-current strong { color: var(--ink, #ede9e2); }
+.value-editor-message { margin: 8px 0; color: #ff897a; line-height: 1.5; }
+.value-editor-options { display: grid; gap: 4px; }
+.value-editor-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--card, #151515);
+  cursor: pointer;
+}
+.value-editor-option:hover { background: var(--card-hover, #1c1c1c); }
+.value-editor-option:focus-within,
+.value-editor-option:has(:checked) { border-color: var(--red); }
+.value-editor-option small { margin-inline-start: auto; color: var(--ink-2, #b6b0a7); }
+.value-editor-option input { flex: none; margin: 0; accent-color: var(--red); }
+.value-editor-number { display: grid; gap: 6px; }
+.value-editor-range { display: grid; gap: 2px; text-align: center; }
+.value-editor-range output { font-size: 20px; }
+.value-editor-range input { width: 100%; min-height: 44px; margin: 0; accent-color: var(--red); }
+.value-editor-adjust { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.value-editor-adjust button { flex: none; }
+.value-editor-adjust button:disabled { opacity: .45; cursor: default; }
+.value-editor-seed { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.value-editor-seed .m-field { flex: 1; min-width: 124px; }
+.value-editor-seed input { min-width: 0; }
+.value-editor-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2, #ffffff21);
+}
+.value-editor-actions button {
+  flex: 1 0 95px;
+  height: 44px;
+  width: auto;
+  padding-inline: 8px;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: .1em;
+}

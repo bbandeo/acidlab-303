@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Note, type Pattern, type PatternKey, type Step } from "./domain";
+import { BankError, clearPattern, cloneBank, clonePattern, NOTES, PATTERN_KEYS, rotatePattern, transposePattern, type Bank, type Pattern, type PatternKey, type Step } from "./domain";
 import { generate, SCALES, STYLES, type GenerateOptions, type ScaleId, type StyleId } from "./generator";
 import { deliver, download, importFile, jsonFile, midiFile, seqFiles, wavFile, type Imported } from "./io";
 import { CC_VOLUME, ccToTone, ccToVolume, listenControlChange, midiFlagEnabled, nextBurst, setMidiFlag, type Burst } from "./midi";
 import { MidiPanel } from "./midi-panel";
-import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, newId, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
+import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, newId, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type DelayDivision, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
 import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
@@ -19,9 +19,10 @@ import { dragValue, sliderKey, THEMES, trackDrag } from "./panel/gesture";
 import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
-import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, ValueRow } from "./panel/menu";
+import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, SwitchRow } from "./panel/menu";
 import { adjacentSection, backFrom, enterScreen, needsMutationExitConfirmation, replaceSection, SECTIONS, type MenuFocus, type Route, type Screen, type Section } from "./panel/navigation";
 import type { SwipeDirection } from "./panel/swipe";
+import { ChoiceControl, NumberControl, SeedControl, useValueEditorHost } from "./panel/value-editor";
 import { MutationPanel } from "./creative-ui/mutation-panel";
 import {
   applyMutation, auditionTarget, changeSource, configureMutation, generateMutation, isCurrentSource, openMutation,
@@ -76,6 +77,12 @@ const WAVE_LABELS: Record<Waveform, { text: string; name: string }> = {
 const VOLUME = { min: 0, max: 100, step: 1, unit: "%", initial: 70 };
 /** Vueltas que se pueden pedir al exportar a .wav. */
 const WAV_LOOPS = [1, 2, 4, 8] as const;
+const TONICS = NOTES.map((value) => ({ value, label: value.replace("#", "♯") }));
+const GENERATOR_SCALES = (Object.keys(SCALES) as ScaleId[]).map((value) => ({ value, label: SCALES[value].label }));
+const GENERATOR_STYLES = (Object.keys(STYLES) as StyleId[]).map((value) => ({ value, label: STYLES[value].label }));
+const MODELS = PANEL_THEMES.map(({ id, label }) => ({ value: id, label: `${id} · ${label}` }));
+const DELAY_TIMES = DELAY_DIVISIONS.map((value) => ({ value, label: value }));
+const WAV_LOOP_OPTIONS = WAV_LOOPS.map((value) => ({ value, label: String(value) }));
 
 // Notas de un paso como índice 0–35 (octava −1 a +1), para tocar y arrastrar semitonos.
 const noteIndex = (s: Step) => (s.octave + 1) * 12 + NOTES.indexOf(s.note);
@@ -152,6 +159,7 @@ export function App() {
   const [navigation, setNavigation] = useState<Navigation>(() => ({ route: model.opensFile ? enterScreen("file", null) : null }));
   const { route } = navigation;
   const screen = route?.screen ?? null;
+  const editors = useValueEditorHost(sessionId, route);
   const menuBody = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const leaveFocus = useRef<HTMLElement | null>(null);
@@ -316,7 +324,7 @@ export function App() {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || gesturing || leaveMutation) return;
+      if (editors.isOpen() || !(event.metaKey || event.ctrlKey) || event.altKey || gesturing || leaveMutation) return;
       const element = event.target;
       if (element instanceof HTMLElement && (element.matches("input, textarea, select") || element.isContentEditable)) return;
       const pressed = event.key.toLowerCase();
@@ -454,35 +462,16 @@ export function App() {
     commit((p) => ({ ...p, generator: { ...p.generator, [k]: v } }), "ajuste del generador");
   }
 
-  function cycle<T extends string>(list: readonly T[], value: T, by: number): T {
-    return list[(list.indexOf(value) + by + list.length) % list.length]!;
+  function changeGroove(control: GrooveKey, value: number) {
+    commit((p) => ({ ...p, [control]: value }), `cambio de ${GROOVE_CONTROLS[control].label.toLowerCase()}`);
   }
 
-  /** Avanza Swing o Gate de a un paso; en los extremos da la vuelta. */
-  function grooveStep(control: GrooveKey, by: 1 | -1) {
-    const { label, min, max, step: increment } = GROOVE_CONTROLS[control];
-    commit((p) => {
-      const next = Math.round((p[control] + by * increment) * 100) / 100;
-      return { ...p, [control]: next > max ? min : next < min ? max : next };
-    }, `cambio de ${label.toLowerCase()}`);
+  function changeDelayTime(value: DelayDivision) {
+    commit((p) => ({ ...p, tone: { ...p.tone, delayDivision: value } }), "cambio de tiempo del delay");
   }
 
-  /** Avanza una perilla del delay de a un paso; en los extremos da la vuelta. */
-  function fxStep(control: (typeof FX_KNOBS)[number]["control"], by: 1 | -1) {
-    const { label, min, max, step: increment } = TONE_CONTROLS[control];
-    commit((p) => {
-      const next = p.tone[control] + by * increment;
-      return { ...p, tone: previewTone(p.tone, control, next > max ? min : next < min ? max : next) };
-    }, `cambio de ${label.toLowerCase()}`);
-  }
-
-  function delayTimeStep(by: 1 | -1) {
-    commit((p) => ({ ...p, tone: { ...p.tone, delayDivision: cycle(DELAY_DIVISIONS, p.tone.delayDivision, by) } }),
-      "cambio de tiempo del delay");
-  }
-
-  function toggleFx(effect: "delayEnabled" | "compEnabled", label: string) {
-    commit((p) => ({ ...p, tone: { ...p.tone, [effect]: !p.tone[effect] } }), `bypass del ${label}`);
+  function changeEffect(effect: "delayEnabled" | "compEnabled", label: string, value: boolean) {
+    commit((p) => ({ ...p, tone: { ...p.tone, [effect]: value } }), `bypass del ${label}`);
   }
 
   function tapTempo(now: number) {
@@ -850,9 +839,6 @@ export function App() {
     }, captureOrigin(invoker));
   }
 
-  function wavLoopsStep(by: 1 | -1) {
-    setWavLoops((n) => WAV_LOOPS[(WAV_LOOPS.indexOf(n) + by + WAV_LOOPS.length) % WAV_LOOPS.length]!);
-  }
 
   const wavPatterns = (only?: PatternKey) => (only ? [only] : PATTERN_KEYS).map((k) => bank.patterns[k]);
   const wavSeconds = (only?: PatternKey) =>
@@ -973,13 +959,19 @@ export function App() {
     else closeRoute();
   }
 
-  function densityStep(by: number) {
-    const d = Math.round((opts.density + by) * 20) / 20;
-    setOpt("density", d > 1.001 ? 0.1 : d < 0.099 ? 1 : d);
+  function renderGeneratorControls(quick: boolean) {
+    return <>
+      <ChoiceControl host={editors} label="Tónica" quickLabel={quick ? "Tónica" : undefined}
+        value={opts.tonic} options={TONICS} onApply={(value) => setOpt("tonic", value)} />
+      <ChoiceControl host={editors} label="Escala" quickLabel={quick ? "Escala" : undefined}
+        displayValue={quick && opts.scale === "menor-natural" ? "MENOR" : undefined}
+        value={opts.scale} options={GENERATOR_SCALES} onApply={(value) => setOpt("scale", value)} />
+      <ChoiceControl host={editors} label="Estilo" quickLabel={quick ? "Estilo" : undefined}
+        value={opts.style} options={GENERATOR_STYLES} onApply={(value) => setOpt("style", value)} />
+      <NumberControl host={editors} label="Densidad" quickLabel={quick ? "Dens" : undefined}
+        value={opts.density} min={0} max={100} step={10} sliderStep={1} ratio onApply={(value) => setOpt("density", value)} />
+    </>;
   }
-
-  const scaleIds = Object.keys(SCALES) as ScaleId[];
-  const styleIds = Object.keys(STYLES) as StyleId[];
 
   const fullStatus = dirty
     ? recoverable ? "Borrador local" : draftError ? "Cambios sin guardar · borrador no disponible" : "Cambios sin guardar"
@@ -1018,7 +1010,7 @@ export function App() {
     return (
       <MenuShell route={route} title={titles[route.screen] ?? section!.label} footer={bank.name}
         onBack={backMenu} onClose={closeMenu} onEscape={screen === "save" ? backMenu : closeMenu}
-        bodyRef={menuBody} focus={navigation.focus} navigationBlocked={menuBlocked} covered={!!leaveMutation} notice={toast}
+        bodyRef={menuBody} focus={navigation.focus} navigationBlocked={menuBlocked} covered={!!leaveMutation || editors.active !== null} notice={toast}
         pager={section && {
           label: section.label,
           previous: adjacentSection(section.screen, "right") !== null,
@@ -1056,27 +1048,16 @@ export function App() {
           <MenuNote>Todo queda guardado en el dispositivo y se puede consultar sin conexión.</MenuNote>
         </div>}
 
-        {screen === "themes" && <div class="m-list m-themes">
-          {PANEL_THEMES.map((option) => <button class="m-item theme-option" key={option.id}
-            aria-pressed={option.id === themeId} onClick={() => changeTheme(option.id)}>
-            <span class="theme-chip" data-finish={option.finish} aria-hidden="true" />
-            <span class="m-item-text"><span class="m-item-label">{option.id} · {option.label}</span></span>
-            {option.id === themeId && <span class="m-value">Activo</span>}
-          </button>)}
+        {screen === "themes" && <div class="m-list">
+          <ChoiceControl host={editors} label="Modelo" value={themeId} options={MODELS} onApply={changeTheme} />
         </div>}
 
         {screen === "gen" && <div class="m-fill">
           <div class="m-list">
-            <ValueRow label="TÓNICA" value={opts.tonic} onClick={() => setOpt("tonic", cycle(NOTES, opts.tonic, 1) as Note)}
-              onPrev={() => setOpt("tonic", cycle(NOTES, opts.tonic, -1) as Note)} />
-            <ValueRow label="ESCALA" value={SCALES[opts.scale].label.toUpperCase()} onClick={() => setOpt("scale", cycle(scaleIds, opts.scale, 1))}
-              onPrev={() => setOpt("scale", cycle(scaleIds, opts.scale, -1))} />
-            <ValueRow label="ESTILO" value={STYLES[opts.style].label.toUpperCase()} onClick={() => setOpt("style", cycle(styleIds, opts.style, 1))}
-              onPrev={() => setOpt("style", cycle(styleIds, opts.style, -1))} />
-            <ValueRow label="DENSIDAD" value={`${Math.round(opts.density * 100)}%`} onClick={() => densityStep(0.1)} onPrev={() => densityStep(-0.1)} />
-            <ValueRow label="SEMILLA" value={String(opts.seed)} onClick={() => setOpt("seed", randomSeed())} />
+            {renderGeneratorControls(false)}
+            <SeedControl host={editors} label="Semilla" value={opts.seed} onApply={(value) => setOpt("seed", value)} />
           </div>
-          <MenuNote>Tocá un valor para cambiarlo (SEMILLA sortea una nueva). Generar reemplaza los patrones A–D; se puede deshacer.</MenuNote>
+          <MenuNote>Generar reemplaza los patrones A–D y se puede deshacer.</MenuNote>
           <div class="m-spacer" />
           <PrimaryButton onClick={() => doGenerate()}>GENERAR</PrimaryButton>
         </div>}
@@ -1084,8 +1065,12 @@ export function App() {
         {screen === "groove" && <div class="m-fill">
           <div class="m-list">
             <InfoRow label="TEMPO" value={`${bpm} BPM`} />
-            {(["swing", "gate"] as const).map((control) => <ValueRow key={control} label={GROOVE_CONTROLS[control].label.toUpperCase()}
-              value={percent(current[control])} onClick={() => grooveStep(control, 1)} onPrev={() => grooveStep(control, -1)} />)}
+            {(["swing", "gate"] as const).map((control) => {
+              const { label, min, max, step } = GROOVE_CONTROLS[control];
+              return <NumberControl key={control} host={editors} label={label} value={current[control]}
+                min={min * 100} max={max * 100} step={step * 100} ratio
+                onApply={(value) => changeGroove(control, value)} />;
+            })}
           </div>
           <MenuNote>Swing: solo preview/.mid, no va al TD-3. Gate: solo preview, no va al TD-3 ni cambia el .mid.</MenuNote>
           <div class="m-spacer" />
@@ -1098,13 +1083,19 @@ export function App() {
 
         {screen === "fx" && <div class="m-sections">
           <div class="m-file-group"><h2 class="m-group-title">Delay</h2><div class="m-list">
-            <ValueRow label="DELAY" value={onOff(current.tone.delayEnabled)} onClick={() => toggleFx("delayEnabled", "delay")} />
-            <ValueRow label="TIEMPO" value={current.tone.delayDivision} onClick={() => delayTimeStep(1)} onPrev={() => delayTimeStep(-1)} />
-            {FX_KNOBS.map(({ control, label }) => <ValueRow key={control} label={label} value={`${current.tone[control]}%`}
-              onClick={() => fxStep(control, 1)} onPrev={() => fxStep(control, -1)} />)}
+            <SwitchRow label="Delay" checked={current.tone.delayEnabled}
+              onChange={(value) => changeEffect("delayEnabled", "delay", value)} />
+            <ChoiceControl host={editors} label="Tiempo" value={current.tone.delayDivision}
+              options={DELAY_TIMES} onApply={changeDelayTime} />
+            {FX_KNOBS.map(({ control, label }) => {
+              const { min, max, step, unit } = TONE_CONTROLS[control];
+              return <NumberControl key={control} host={editors} label={label} value={current.tone[control]}
+                min={min} max={max} step={step} unit={unit} onApply={(value) => changeTone(control, value)} />;
+            })}
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">Salida</h2><div class="m-list">
-            <ValueRow label="COMPRESOR" value={onOff(current.tone.compEnabled)} onClick={() => toggleFx("compEnabled", "compresor")} />
+            <SwitchRow label="Compresor" checked={current.tone.compEnabled}
+              onChange={(value) => changeEffect("compEnabled", "compresor", value)} />
           </div></div>
           <MenuNote>El delay sigue al tempo y solo toma el bajo, no el bombo ni los hats; 3/16 es la corchea con puntillo. El compresor toma toda la mezcla y suma un limitador al final.</MenuNote>
           <MenuNote>Efectos: solo preview y .wav; no van al TD-3 ni cambian el .seq o el .mid.</MenuNote>
@@ -1172,7 +1163,7 @@ export function App() {
           <ActionRow id="midi-export-all" label="Exportar A–D a .mid" sub={`A→B→C→D en una pista · swing ${percent(swing)} · ${bank.name}.mid`} onClick={(e) => void exportMidi(e.currentTarget)} />
           </div></div>
           <div class="m-file-group"><h2 class="m-group-title">Audio .wav</h2><div class="m-list">
-          <ValueRow label="VUELTAS" value={String(wavLoops)} onClick={() => wavLoopsStep(1)} onPrev={() => wavLoopsStep(-1)} />
+          <ChoiceControl host={editors} label="Vueltas" value={wavLoops} options={WAV_LOOP_OPTIONS} onApply={setWavLoops} />
           <ActionRow id="wav-export" label={`Exportar ${key} a .wav`} sub={`${wavSeconds(key)} s · ${bank.name}-${key}.wav`} disabled={busy} onClick={(e) => void exportWav(e.currentTarget, key)} />
           <ActionRow id="wav-export-all" label="Exportar A–D a .wav" sub={`A→B→C→D · ${wavSeconds()} s · ${bank.name}.wav`} disabled={busy} onClick={(e) => void exportWav(e.currentTarget)} />
           </div>
@@ -1206,7 +1197,8 @@ export function App() {
           onCancel={() => { cancelMutation(); closeRoute(); }}
           playing={playing} onTogglePlay={() => void togglePlay()} />}
 
-        {screen === "midi" && <MidiPanel pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
+        {screen === "midi" && <MidiPanel editors={editors} pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
+          runOperation={(work, invoker) => runMenuOperation(work, captureOrigin(invoker))}
           ccInput={ccInput} onCcInput={changeCcInput} onMessage={info} onError={fail} />}
 
         {screen === "drafts" && <div class="m-fill">
@@ -1260,7 +1252,7 @@ export function App() {
 
   return (
     <main class="panel" data-theme={theme} data-model={themeId} data-layout={model.unified ? "unified" : "classic"} aria-label="AcidLab 303">
-      <div class="panel-body" inert={screen !== null}>
+      <div class="panel-body" inert={screen !== null || editors.active !== null}>
       <header class="p-head">
         <div class="brand">
           <span class={playing ? "brand-led on" : "brand-led"} aria-hidden="true" />
@@ -1455,15 +1447,7 @@ export function App() {
       {model.unified && <section class="performance" aria-label="Generador y ritmo">
         <div class="quick-gen">
           <span class="quick-title" aria-hidden="true">Random</span>
-          {([
-            ["Tónica", opts.tonic, () => setOpt("tonic", cycle(NOTES, opts.tonic, 1))],
-            ["Escala", opts.scale === "menor-natural" ? "MENOR" : SCALES[opts.scale].label.toUpperCase(),
-              () => setOpt("scale", cycle(scaleIds, opts.scale, 1))],
-            ["Estilo", STYLES[opts.style].label.toUpperCase(), () => setOpt("style", cycle(styleIds, opts.style, 1))],
-            ["Dens", `${Math.round(opts.density * 100)}%`, () => densityStep(0.1)],
-          ] satisfies [string, string, () => void][]).map(([label, value, change]) => <button type="button" key={label} aria-label={`${label}: ${value}`} onClick={change}>
-            <span>{label}</span><strong>{value}</strong>
-          </button>)}
+          {renderGeneratorControls(true)}
           <button class="btn quick-random" aria-label="Generar patrones al azar" onClick={() => doGenerate(randomSeed())}>GEN</button>
         </div>
         <div class="rhythm" aria-label="Ritmo">
@@ -1488,11 +1472,11 @@ export function App() {
           {dirty && <span class="write-dot" aria-hidden="true" />}</button>
       </section>
 
+      {!route && toast}
       </div>
 
-      {!route && toast}
-
       {renderMenu()}
+      <div class="value-editor-mount" ref={editors.mount} />
       {leaveMutation && <MenuConfirmation onCancel={() => resolveMutationExit(false)} onConfirm={() => resolveMutationExit(true)} />}
 
       <input ref={fileInput} type="file" accept=".seq,.json,application/json" hidden onCancel={() => clearInput(true)} onChange={(e) => void onImport(e.currentTarget)} />

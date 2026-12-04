@@ -132,18 +132,12 @@ export function MenuItem({ id, label, sub, value, onClick }: { id?: string; labe
   );
 }
 
-/** Fila parámetro → valor; tocarla avanza al siguiente valor. */
-export function ValueRow({ label, value, onClick, onPrev, plain }: {
-  label: string; value: string; onClick: () => void; onPrev?: () => void; plain?: boolean;
-}) {
+export function SwitchRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <button class="m-row" aria-label={`${label}: ${value}`} onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowRight") { e.preventDefault(); onClick(); }
-        if (e.key === "ArrowLeft" && onPrev) { e.preventDefault(); onPrev(); }
-      }}>
+    <button class="m-row m-switch" type="button" role="switch" aria-label={label} aria-checked={checked}
+      onClick={() => onChange(!checked)}>
       <span class="m-row-label">{label}</span>
-      <span class={plain ? "m-row-value plain" : "m-row-value"}>{value}</span>
+      <span class="m-row-value" aria-hidden="true">{checked ? "ENCENDIDO" : "APAGADO"}</span>
     </button>
   );
 }
