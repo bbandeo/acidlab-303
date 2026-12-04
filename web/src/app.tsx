@@ -20,12 +20,12 @@ import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
 import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, SwitchRow } from "./panel/menu";
-import { adjacentSection, backFrom, enterScreen, needsMutationExitConfirmation, replaceSection, SECTIONS, type MenuFocus, type Route, type Screen, type Section } from "./panel/navigation";
-import type { SwipeDirection } from "./panel/swipe";
+import { adjacentSection, backFrom, consumeMutationExit, enterScreen, needsMutationExitConfirmation, replaceSection, SECTIONS, type MenuFocus, type Navigation, type Route, type Screen, type Section } from "./panel/navigation";
+import { bindSwipeSurface, type SwipeDirection } from "./panel/swipe";
 import { ChoiceControl, NumberControl, SeedControl, useValueEditorHost } from "./panel/value-editor";
 import { MutationPanel } from "./creative-ui/mutation-panel";
 import {
-  applyMutation, auditionTarget, changeSource, configureMutation, generateMutation, isCurrentSource, openMutation,
+  applyMutation, auditionTarget, changeSource, configureMutation, confirmationKey, generateMutation, isCurrentSource, openMutation,
   prepareApply, projectRevision, selectCandidate, type MutationConfig, type MutationSession,
 } from "./creative-ui/session";
 import { version } from "../package.json";
@@ -55,12 +55,12 @@ function loadTheme(): PanelTheme {
 }
 
 type OpenRequest = { project: Project; target: FileTarget | null; draft?: Draft };
-type Navigation = { route: Route | null; focus?: MenuFocus | undefined };
 type SeqImport = Extract<Imported, { kind: "pattern" }>;
 const gateName: Record<Step["gate"], string> = { on: "Sonido", off: "Silencio", tie: "Ligadura" };
 const cancelled = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 /** Sesión de MUTATE y la sesión de proyecto en la que se abrió: si esa cambia, la exploración ya no vale. */
 type Mutation = { session: MutationSession; project: string };
+type MutationWrite = { sessionId: string; project: Project; destination: PatternKey };
 
 /** Controles del panel, en dos filas de cinco. Volume es local; el resto vive en el proyecto. */
 const PANEL_KNOBS: { key: ToneKey | "waveform" | "volume"; label: string }[] = [
@@ -160,6 +160,7 @@ export function App() {
   const { route } = navigation;
   const screen = route?.screen ?? null;
   const editors = useValueEditorHost(sessionId, route);
+  const patternSwipe = useRef<HTMLDivElement>(null);
   const menuBody = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const leaveFocus = useRef<HTMLElement | null>(null);
@@ -190,6 +191,7 @@ export function App() {
   // MUTATE: vista previa sin escribir el banco. Los refs dan lo último a los handlers (sin closures viejos).
   const [mutation, setMutationState] = useState<Mutation | null>(null);
   const mutationRef = useRef<Mutation | null>(null);
+  const [mutationWrite, setMutationWrite] = useState<MutationWrite | null>(null);
   const [mutDest, setMutDestState] = useState<PatternKey>("A");
   const mutDestRef = useRef<PatternKey>("A");
   /** Id de audición que suena según el transporte, y el último pedido a `setAudition`. */
@@ -324,6 +326,13 @@ export function App() {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && screen === "mutate" && !editors.isOpen() &&
+          (event.target === document.body || event.target === document.documentElement)) {
+        event.preventDefault();
+        if (leaveMutationRef.current) resolveMutationExit(false);
+        else closeMenu();
+        return;
+      }
       if (editors.isOpen() || !(event.metaKey || event.ctrlKey) || event.altKey || gesturing || leaveMutation) return;
       const element = event.target;
       if (element instanceof HTMLElement && (element.matches("input, textarea, select") || element.isContentEditable)) return;
@@ -424,39 +433,55 @@ export function App() {
 
   /**
    * El panel ya confirmó destino/sobrescritura. Se revalida con lo último (refs) y se escribe una sola
-   * entrada de historial; `applyMutation` vuelve a validar dentro del commit contra el proyecto vigente.
-   * Los tickets no se guardan: se arman y se consumen acá, así que cambiar el destino o deshacer no deja
-   * ninguno pendiente.
+   * entrada de historial. El commit acepta solo el proyecto que se confirmó en la hoja.
    */
-  function mutationApply() {
+  function mutationApply(confirmedKey: string, confirmedIndex: number, confirmedDestination: PatternKey) {
     const m = mutationRef.current;
     if (!m) return;
     const destination = mutDestRef.current;
     const { current: project, sessionId: projectSession } = latest.current;
     const s = m.session;
+    if (confirmedKey !== confirmationKey(s, projectRevision(project)) || confirmedIndex !== s.selected || confirmedDestination !== destination) {
+      fail(new Error("No se aplicó: cambió la variante o el destino. Volvé a confirmar."));
+      return;
+    }
     const valid = m.project === projectSession && isCurrentSource(s, project, s.sessionId);
-    let ticket: ReturnType<typeof prepareApply> = null;
+    let next = null;
     if (valid) {
       try {
-        ticket = prepareApply(s, project, s.sessionId, destination);
+        const ticket = prepareApply(s, project, s.sessionId, destination);
+        if (ticket) next = applyMutation(s, ticket, project, s.sessionId);
       } catch {
-        ticket = null; // makeRecipe puede lanzar: se trata como un apply rechazado
+        next = null; // makeRecipe puede lanzar: se trata como un apply rechazado
       }
     }
-    if (!ticket) {
+    if (!next) {
       fail(new Error(valid
         ? `No se aplicó: la variante no cambia el patrón ${destination} o ya no es válida`
         : "No se aplicó: el patrón cambió; volvé a generar"));
       return;
     }
-    commit((p) => applyMutation(s, ticket, p, s.sessionId) ?? p, `mutación del patrón ${destination}`);
+    const result = next;
+    commit((p) => p === project ? result : p, `mutación del patrón ${destination}`);
+    setMutationWrite({ sessionId: s.sessionId, project: result, destination });
+  }
+
+  useLayoutEffect(() => {
+    if (!mutationWrite) return;
+    setMutationWrite(null);
+    if (mutationRef.current?.session.sessionId !== mutationWrite.sessionId) return;
+    const { project, destination } = mutationWrite;
+    if (history.current !== project && !history.past.some((entry) => entry.project === project)) {
+      fail(new Error("No se aplicó: el proyecto cambió. Volvé a confirmar."));
+      return;
+    }
     discardMutation(destination);
     synth.cue(PATTERN_KEYS.indexOf(destination));
     setKey(destination);
     setSel(null);
     closeRoute();
     info(`MUTATE → ${destination}`);
-  }
+  }, [mutationWrite, history]);
 
   function setOpt<K extends keyof GenerateOptions>(k: K, v: GenerateOptions[K]) {
     commit((p) => ({ ...p, generator: { ...p.generator, [k]: v } }), "ajuste del generador");
@@ -522,6 +547,17 @@ export function App() {
     setKey(k);
     setSel(null);
   }
+
+  function pagePattern(direction: SwipeDirection) {
+    const index = PATTERN_KEYS.indexOf(key);
+    const next = PATTERN_KEYS[index + (direction === "left" ? 1 : -1)];
+    if (next) selectPattern(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!patternSwipe.current || screen || editors.active) return;
+    return bindSwipeSurface(patternSwipe.current, pagePattern);
+  }, [key, screen, editors.active]);
 
   function editSel(change: (s: Step) => Step) {
     if (sel !== null && step) setStep(sel, change(step));
@@ -888,7 +924,7 @@ export function App() {
   }, [route, navigation.focus]);
 
   function closeMenu() {
-    if (busy || menuOperationRef.current || leaveMutationRef.current) return;
+    if (busy || menuOperationRef.current || leaveMutationRef.current || editors.isOpen()) return;
     if (screen === "mutate") cancelMutation();
     setPendingSeq(null);
     setPendingOpen(null);
@@ -903,7 +939,7 @@ export function App() {
   }
 
   function requestNavigation(next: Navigation) {
-    if (busy || menuOperationRef.current || leaveMutationRef.current) return;
+    if (busy || menuOperationRef.current || leaveMutationRef.current || editors.isOpen()) return;
     if (screen !== "mutate" || !needsMutationExitConfirmation(mutationRef.current?.session ?? null)) {
       navigateTo(next);
       return;
@@ -914,14 +950,12 @@ export function App() {
   }
 
   function resolveMutationExit(confirmed: boolean) {
-    const next = leaveMutationRef.current;
-    if (!next) return;
-    leaveMutationRef.current = null;
+    if (!leaveMutationRef.current) return;
     setLeaveMutation(null);
-    if (confirmed) {
+    consumeMutationExit(leaveMutationRef, confirmed, (next) => {
       leaveFocus.current = null;
       navigateTo(next);
-    }
+    });
   }
 
   useLayoutEffect(() => {
@@ -942,7 +976,7 @@ export function App() {
   }
 
   function backMenu() {
-    if (!route || busy || menuOperationRef.current || leaveMutationRef.current) return;
+    if (!route || busy || menuOperationRef.current || leaveMutationRef.current || editors.isOpen()) return;
     if (screen === "import") setPendingSeq(null);
     if (screen === "pending") setPendingOpen(null);
     if (screen === "save") setSaveName(null);
@@ -982,6 +1016,7 @@ export function App() {
 
   const section = SECTIONS.find((entry) => entry.screen === screen);
   const menuBlocked = busy || menuOperation !== null;
+  const menuCovered = !!leaveMutation || editors.active !== null;
 
   const toast = msg?.error && <div class="toast" role="alert">
     <span>{msg.text}</span><button aria-label="Cerrar aviso" onClick={() => setMsg(null)}>✕</button>
@@ -1010,7 +1045,7 @@ export function App() {
     return (
       <MenuShell route={route} title={titles[route.screen] ?? section!.label} footer={bank.name}
         onBack={backMenu} onClose={closeMenu} onEscape={screen === "save" ? backMenu : closeMenu}
-        bodyRef={menuBody} focus={navigation.focus} navigationBlocked={menuBlocked} covered={!!leaveMutation || editors.active !== null} notice={toast}
+        bodyRef={menuBody} focus={navigation.focus} navigationBlocked={menuBlocked} covered={menuCovered} notice={toast}
         pager={section && {
           label: section.label,
           previous: adjacentSection(section.screen, "right") !== null,
@@ -1190,11 +1225,11 @@ export function App() {
           </div></div>
         </div>}
 
-        {screen === "mutate" && mutation && <MutationPanel session={mutation.session} sourceKey={mutation.session.sourceKey}
+        {screen === "mutate" && mutation && <MutationPanel editors={editors} covered={menuBlocked || menuCovered} session={mutation.session} sourceKey={mutation.session.sourceKey}
           destination={mutDest} currentSourceValid={mutationValid} soundingId={soundingId} pendingAudition={playing && pendingAudition} revision={projectRevision(current)}
           onSourceChange={mutationSourceChange} onConfigChange={mutationConfigChange} onGenerate={mutationGenerate}
           onSelect={mutationSelect} onDestinationChange={setMutDest} onApply={mutationApply}
-          onCancel={() => { cancelMutation(); closeRoute(); }}
+          onCancel={closeMenu}
           playing={playing} onTogglePlay={() => void togglePlay()} />}
 
         {screen === "midi" && <MidiPanel editors={editors} pattern={pattern} patternKey={key} access={midiAccess} onAccess={setMidiAccess}
@@ -1269,12 +1304,16 @@ export function App() {
       <div class="tone-block">
       <section class="lcd" aria-label="Display">
         <span class="glare" aria-hidden="true" />
-        {msg && !msg.error
-          ? <div class="l-msg" role="status">{msg.text}</div>
-          : <>
-            <div class="l-name">{bank.name}</div>
-            <div class="l-status" title={fullStatus} aria-label={fullStatus}>{status}</div>
-          </>}
+        <div class="l-pattern-nav" role="group" aria-label={`Patrón actual ${key}`}>
+          <button type="button" class="l-pattern-arrow" aria-label="Patrón anterior" disabled={key === PATTERN_KEYS[0]}
+            onClick={() => pagePattern("right")}>‹</button>
+          <div class="l-pattern-swipe" ref={patternSwipe}>
+            {msg && !msg.error ? <span class="l-msg" role="status">{msg.text}</span> : <span class="l-name">{bank.name}</span>}
+            <span class="l-key" aria-hidden="true">{key}</span>
+          </div>
+          <button type="button" class="l-pattern-arrow" aria-label="Patrón siguiente" disabled={key === PATTERN_KEYS.at(-1)}
+            onClick={() => pagePattern("left")}>›</button>
+        </div>
         <div class="l-bpm" role="slider" tabIndex={0} aria-label="Tempo" aria-valuemin={BPM_RANGE.min} aria-valuemax={BPM_RANGE.max} aria-valuenow={shownBpm} aria-valuetext={`${shownBpm} BPM`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -1292,7 +1331,7 @@ export function App() {
           <span class="l-big">{shownBpm}</span><span class="l-unit">BPM ↕</span>
         </div>
         <div class="l-right">
-          <span class="l-key">{key}</span>
+          <span class="l-status" title={fullStatus} aria-label={fullStatus}>{status}</span>
           <span class="l-pos">{playingElsewhere && `▶${playingKey} `}{playingKey ? pad(playAt.step + 1) : "--"}/{pad(playingElsewhere ? bank.patterns[playingKey].length : pattern.length)}</span>
         </div>
       </section>

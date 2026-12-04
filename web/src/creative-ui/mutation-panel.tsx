@@ -1,13 +1,16 @@
 // Panel MUTATE (diseño 2a «Industrial Creative»): componente controlado, va dentro de MenuShell.
 // No guarda estado del proyecto ni suena por su cuenta: todo cambio sale por las props.
 
-import type { JSX } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { createPortal, type JSX } from "preact";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { mutationBudget } from "../creative/constraints";
 import { presetPolicy, type CreativePolicy, type LockField, type MutationMode } from "../creative/types";
 import { NOTES, PATTERN_KEYS, type Pattern, type PatternKey, type Step } from "../domain";
 import { SCALES, type ScaleId } from "../generator";
 import { Knob } from "../panel/knob";
+import { trapDialogTab } from "../panel/menu";
+import { bindSwipeSurface } from "../panel/swipe";
+import { ChoiceControl, NumberControl, type ValueEditorHost } from "../panel/value-editor";
 import {
   applyBlockReason,
   confirmationKey,
@@ -29,6 +32,8 @@ import "./mutation-panel.css";
 export { mutationPanelState } from "./session";
 
 export interface MutationPanelProps {
+  editors: ValueEditorHost;
+  covered: boolean;
   session: MutationSession;
   sourceKey: PatternKey;
   destination: PatternKey;
@@ -41,7 +46,7 @@ export interface MutationPanelProps {
   onSelect: (candidateIndex: number | null) => void;
   onDestinationChange: (key: PatternKey) => void;
   /** Se llama solo después de confirmar el destino en la hoja del panel. */
-  onApply: () => void;
+  onApply: (key: string, selected: number, destination: PatternKey) => void;
   onCancel: () => void;
   /** Transporte existente (PLAY/STOP del panel). Sin estas dos props no se dibuja el botón. */
   playing?: boolean;
@@ -87,7 +92,9 @@ const DENSITY: readonly { id: CreativePolicy["density"]["mode"]; label: string }
   { id: "bounded", label: "ACOTADA" },
   { id: "free", label: "LIBRE" },
 ];
-const SCALE_IDS = Object.keys(SCALES) as ScaleId[];
+const TONIC_OPTIONS = NOTES.map((value) => ({ value, label: value }));
+const SCALE_OPTIONS = (Object.keys(SCALES) as ScaleId[]).map((value) => ({ value, label: SCALES[value].label }));
+const SOURCE_OPTIONS = PATTERN_KEYS.map((value) => ({ value, label: value }));
 const LIMIT_MAX = 16;
 
 const p2 = (n: number) => String(n + 1).padStart(2, "0");
@@ -174,28 +181,13 @@ function Segmented<T extends string>({ label, caption, options, value, onPick, d
   );
 }
 
-function Stepper({ label, value, onPrev, onNext, prevDisabled, nextDisabled, note }: {
-  label: string; value: string; onPrev: () => void; onNext: () => void;
-  prevDisabled?: boolean; nextDisabled?: boolean; note?: string;
-}) {
-  const id = useId();
-  return (
-    <div class="mut-step-row" role="group" aria-labelledby={id}>
-      <span class="mut-step-label" id={id}>{label}{note && <span class="mut-step-note">{note}</span>}</span>
-      <button type="button" class="mut-step-btn" aria-label={`${label}: anterior`} disabled={prevDisabled} onClick={onPrev}>‹</button>
-      <span class="mut-step-value">{value}</span>
-      <button type="button" class="mut-step-btn" aria-label={`${label}: siguiente`} disabled={nextDisabled} onClick={onNext}>›</button>
-    </div>
-  );
-}
-
 function LockIcon() {
   return <span class="mut-lock-icon" aria-hidden="true"><span /><span /></span>;
 }
 
 export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const {
-    session, sourceKey, destination, currentSourceValid, soundingId, pendingAudition,
+    editors, covered, session, sourceKey, destination, currentSourceValid, soundingId, pendingAudition,
     onSourceChange, onConfigChange, onGenerate, onSelect, onDestinationChange, onApply, onCancel,
     playing, onTogglePlay, revision = 0,
   } = props;
@@ -212,16 +204,18 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const [intensityDrag, setIntensityDrag] = useState<number | null>(null);
   const [seedText, setSeedText] = useState(String(config.seed));
   const [seedError, setSeedError] = useState(false);
-  // La hoja de destino y la última variante elegida valen solo para el lote en el que se abrieron.
-  const [sheetKey, setSheetKey] = useState<string | null>(null);
   const [lastPick, setLastPick] = useState<{ key: string; index: number } | null>(null);
   const confirmKey = confirmationKey(session, revision);
-  const sheet = sheetKey === confirmKey && !!chosen;
+  const sheetRevision = `${confirmKey}:${selected}`;
 
   const ids = useId();
   const primaryRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const tabSwipe = useRef<HTMLDivElement>(null);
   const sheetFirstRef = useRef<HTMLButtonElement>(null);
+  const sheetTitleRef = useRef<HTMLHeadingElement>(null);
+  const sheetTarget = editors.active?.invoker === primaryRef.current ? editors.active : null;
+  const sheet = !!sheetTarget && sheetTarget.revision === sheetRevision && state.canApply;
 
   useEffect(() => {
     setSeedText(String(config.seed));
@@ -230,32 +224,57 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   useEffect(() => {
     if (selected !== null) setLastPick({ key: genKey, index: selected });
   }, [selected, genKey]);
+  useLayoutEffect(() => {
+    if (!sheetTarget) return;
+    const { invoker } = sheetTarget;
+    if (!sheet) {
+      editors.close(invoker);
+      return;
+    }
+    sheetFirstRef.current?.focus({ preventScroll: true });
+    let frame = 0;
+    const unbind = sheetTitleRef.current && bindSwipeSurface(sheetTitleRef.current, (direction) => {
+      if (direction === "right") frame = requestAnimationFrame(() => editors.close(invoker));
+    });
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      editors.close(invoker);
+    }
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      unbind?.();
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [sheet, sheetTarget]);
+
+  useLayoutEffect(() => {
+    if (!tabSwipe.current || covered) return;
+    let frame = 0;
+    const unbind = bindSwipeSurface(tabSwipe.current, (direction) => {
+      const index = VIEWS.findIndex(({ id }) => id === view);
+      const next = VIEWS[index + (direction === "left" ? 1 : -1)];
+      if (next) frame = requestAnimationFrame(() => focusView(next.id));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      unbind();
+    };
+  }, [view, covered]);
+
+  const focusCards = useRef(false);
   useEffect(() => {
-    if (sheet) sheetFirstRef.current?.focus();
-  }, [sheet]);
-  // Foco pedido para después del render: recién ahí el dock dejó de ser `inert` y el botón principal
-  // ya tiene su estado nuevo. Si el principal quedó deshabilitado (tras GENERAR), va a la tarjeta A.
-  const focusNext = useRef<"primary" | "cards" | null>(null);
-  useEffect(() => {
-    const want = focusNext.current;
-    if (!want) return;
-    focusNext.current = null;
+    if (!focusCards.current) return;
+    focusCards.current = false;
     const primary = primaryRef.current;
     const usable = primary && !primary.disabled ? primary : null;
-    if (want === "cards" && usable && document.activeElement === usable) return;
+    if (usable && document.activeElement === usable) return;
     const card = rootRef.current?.querySelector<HTMLElement>(".mut-card");
     const scroll = rootRef.current?.querySelector<HTMLElement>(".mut-scroll");
-    (want === "primary" ? usable ?? card ?? scroll : card ?? usable ?? scroll)?.focus();
+    (card ?? usable ?? scroll)?.focus();
   });
-  // Otro estado del proyecto anula la confirmación pendiente; no reaparece aunque se vuelva atrás.
-  const openedAt = useRef(revision);
-  useEffect(() => {
-    if (openedAt.current === revision) return;
-    openedAt.current = revision;
-    if (sheetKey === null) return;
-    setSheetKey(null);
-    focusNext.current = "primary";
-  }, [revision]);
 
   const setConfig = (patch: Partial<MutationConfig>) => onConfigChange({ ...config, ...patch });
   const setPolicy = (policy: CreativePolicy) => setConfig({ policy });
@@ -287,40 +306,16 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
     ? [Math.min(...sourcePitches) - 2, Math.max(...sourcePitches) + 2] : [-2, 14];
   const scaleName = `${harmony.tonic} ${SCALES[harmony.scale].label.toLowerCase()}`;
 
-  function closeSheet() {
-    setSheetKey(null);
-    focusNext.current = "primary";
-  }
-
-  // Escape con el foco perdido en <body> (fuera de todo control) también sale: la hoja primero.
-  const escape = useRef(() => {});
-  escape.current = () => (sheet ? closeSheet() : onCancel());
-  useEffect(() => {
-    const onDocumentKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (e.target !== document.body && e.target !== document.documentElement) return;
-      e.preventDefault();
-      escape.current();
-    };
-    document.addEventListener("keydown", onDocumentKey);
-    return () => document.removeEventListener("keydown", onDocumentKey);
-  }, []);
-
-  function onKeyDown(e: KeyboardEvent) {
-    if (e.key !== "Escape") return;
-    e.stopPropagation();
-    e.preventDefault();
-    if (sheet) closeSheet();
-    else onCancel();
+  function focusView(next: View) {
+    setView(next);
+    document.getElementById(`${ids}-tab-${next}`)?.focus({ preventScroll: true });
   }
 
   function onTabKey(e: KeyboardEvent, index: number) {
     const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!delta) return;
     e.preventDefault();
-    const next = VIEWS[(index + delta + VIEWS.length) % VIEWS.length]!;
-    setView(next.id);
-    document.getElementById(`${ids}-tab-${next.id}`)?.focus();
+    focusView(VIEWS[(index + delta + VIEWS.length) % VIEWS.length]!.id);
   }
 
   function commitSeed(text: string) {
@@ -377,8 +372,8 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
       : candidates.length === 0 ? "El motor no encontró variantes dentro de estas reglas. Subí la intensidad o relajá la política." : "";
     return (
       <div class="mut-stack">
-        <Segmented label="Patrón de origen" caption="ORIGEN" options={PATTERN_KEYS.map((k) => ({ id: k, label: k }))}
-          value={sourceKey} onPick={onSourceChange} />
+        <ChoiceControl host={editors} revision={genKey} label="Patrón de origen" options={SOURCE_OPTIONS}
+          value={sourceKey} onApply={onSourceChange} />
         <Segmented label="Modo de mutación" caption="MODO" options={MODES} value={config.mode} onPick={(mode) => setConfig({ mode })} />
         <Segmented label="Política creativa" caption="POLÍTICA" options={PRESETS} value={presetOf(config.policy)}
           onPick={(p) => setPolicy(presetPolicy(p, harmony.tonic, harmony.scale))} />
@@ -475,9 +470,6 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   }
 
   function advancedView() {
-    const tonicIndex = NOTES.indexOf(harmony.tonic);
-    const scaleIndex = SCALE_IDS.indexOf(harmony.scale);
-    const cycle = <T,>(xs: readonly T[], i: number, d: number) => xs[(i + d + xs.length) % xs.length]!;
     const setHarmony = (patch: Partial<CreativePolicy["harmony"]>) => setPolicy({ ...config.policy, harmony: { ...harmony, ...patch } });
     const setDensity = (patch: Partial<CreativePolicy["density"]>) => setPolicy({ ...config.policy, density: { ...density, ...patch } });
     const seedId = `${ids}-seed`;
@@ -496,28 +488,22 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
           {seedError ? "Semilla inválida: entero entre 0 y 4294967295." : "Entero de 32 bits (0–4294967295). Cambiarla no regenera: tocá GENERAR."}
         </p>
         <div class="mut-rows">
-          <Stepper label="TÓNICA" value={harmony.tonic}
-            onPrev={() => setHarmony({ tonic: cycle(NOTES, tonicIndex, -1) })} onNext={() => setHarmony({ tonic: cycle(NOTES, tonicIndex, 1) })} />
-          <Stepper label="ESCALA" value={SCALES[harmony.scale].label.toUpperCase()}
-            onPrev={() => setHarmony({ scale: cycle(SCALE_IDS, scaleIndex, -1) })} onNext={() => setHarmony({ scale: cycle(SCALE_IDS, scaleIndex, 1) })} />
+          <ChoiceControl host={editors} revision={genKey} label="Tónica" value={harmony.tonic} options={TONIC_OPTIONS}
+            onApply={(tonic) => setHarmony({ tonic })} />
+          <ChoiceControl host={editors} revision={genKey} label="Escala" value={harmony.scale} options={SCALE_OPTIONS}
+            onApply={(scale) => setHarmony({ scale })} />
         </div>
         <p class="mut-hint">Solo para esta mutación: no cambia el generador del proyecto.</p>
         <div class="mut-sub">POLÍTICA ARMÓNICA</div>
         <Segmented label="Política armónica" options={HARMONY} value={harmony.mode} onPick={(mode) => setHarmony({ mode })} />
-        <Stepper label="MÁX. NUEVAS FUERA DE ESCALA" note={harmony.mode === "bounded" ? " · 0–16" : " · 0–16, solo con ACOTADA"}
-          value={String(harmony.maxNewOutsideScale)}
-          prevDisabled={harmony.mode !== "bounded" || harmony.maxNewOutsideScale <= 0}
-          nextDisabled={harmony.mode !== "bounded" || harmony.maxNewOutsideScale >= LIMIT_MAX}
-          onPrev={() => setHarmony({ maxNewOutsideScale: harmony.maxNewOutsideScale - 1 })}
-          onNext={() => setHarmony({ maxNewOutsideScale: harmony.maxNewOutsideScale + 1 })} />
+        <NumberControl host={editors} revision={genKey} label="Máx. nuevas fuera de escala" value={harmony.maxNewOutsideScale}
+          min={0} max={LIMIT_MAX} step={1} unit="notas" disabled={harmony.mode !== "bounded"}
+          onApply={(maxNewOutsideScale) => setHarmony({ maxNewOutsideScale })} />
         <div class="mut-sub">POLÍTICA DE DENSIDAD</div>
         <Segmented label="Política de densidad" options={DENSITY} value={density.mode} onPick={(mode) => setDensity({ mode })} />
-        <Stepper label="NOTAS RESPECTO DEL ORIGINAL" note={density.mode === "bounded" ? " · 0–16" : " · 0–16, solo con ACOTADA"}
-          value={`±${density.maxDelta}`}
-          prevDisabled={density.mode !== "bounded" || density.maxDelta <= 0}
-          nextDisabled={density.mode !== "bounded" || density.maxDelta >= LIMIT_MAX}
-          onPrev={() => setDensity({ maxDelta: density.maxDelta - 1 })}
-          onNext={() => setDensity({ maxDelta: density.maxDelta + 1 })} />
+        <NumberControl host={editors} revision={genKey} label="Notas respecto del original" value={density.maxDelta}
+          displayValue={`±${density.maxDelta}`} min={0} max={LIMIT_MAX} step={1} unit="notas" disabled={density.mode !== "bounded"}
+          onApply={(maxDelta) => setDensity({ maxDelta })} />
       </div>
     );
   }
@@ -531,8 +517,8 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const selLabel = variantLabel(selected);
 
   return (
-    <div class="mut" ref={rootRef} onKeyDown={onKeyDown}>
-      <div class="mut-top" inert={sheet}>
+    <div class="mut" ref={rootRef}>
+      <div class="mut-top">
         <div class="mut-hero">
           <div class="mut-lcd">
             <span class="mut-lcd-small">ORIGEN {sourceKey}</span>
@@ -550,23 +536,26 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
               cancel={() => setIntensityDrag(null)} />
           </div>
         </div>
-        <div class="mut-tabs" role="tablist" aria-label="Vistas de MUTATE">
-          {VIEWS.map((v, i) => (
-            <button key={v.id} type="button" role="tab" id={`${ids}-tab-${v.id}`} aria-selected={view === v.id}
-              aria-controls={`${ids}-view`} tabIndex={view === v.id ? 0 : -1} class="mut-tab"
-              onClick={() => setView(v.id)} onKeyDown={(e) => onTabKey(e, i)}>
-              {v.label}
-              {v.id === "locks" && lockCount > 0 && <span class="mut-badge" aria-label={`${lockCount} bloqueados`}>{lockCount}</span>}
-            </button>
-          ))}
+        <div class="mut-tab-strip">
+          <div class="mut-tabs" role="tablist" aria-label="Vistas de MUTATE">
+            {VIEWS.map((v, i) => (
+              <button key={v.id} type="button" role="tab" id={`${ids}-tab-${v.id}`} aria-selected={view === v.id}
+                aria-controls={`${ids}-view`} tabIndex={view === v.id ? 0 : -1} class="mut-tab"
+                onClick={() => setView(v.id)} onKeyDown={(e) => onTabKey(e, i)}>
+                {v.label}
+                {v.id === "locks" && lockCount > 0 && <span class="mut-badge" aria-label={`${lockCount} bloqueados`}>{lockCount}</span>}
+              </button>
+            ))}
+          </div>
+          <div class="mut-tab-swipe" aria-hidden="true" ref={tabSwipe}>‹ Deslizá ›</div>
         </div>
       </div>
 
-      <div class="mut-scroll" inert={sheet} role="tabpanel" id={`${ids}-view`} aria-labelledby={`${ids}-tab-${view}`} tabIndex={0}>
+      <div class="mut-scroll" role="tabpanel" id={`${ids}-view`} aria-labelledby={`${ids}-tab-${view}`} tabIndex={0}>
         {view === "explore" ? exploreView() : view === "locks" ? locksView() : advancedView()}
       </div>
 
-      <div class="mut-dock" inert={sheet}>
+      <div class="mut-dock">
         <div class={onTogglePlay ? "mut-transport" : "mut-transport no-play"}>
           {onTogglePlay && (
             <button type="button" class={playing ? "mut-play on" : "mut-play"} aria-pressed={!!playing} onClick={onTogglePlay}>
@@ -584,10 +573,10 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
         <div class="mut-actions">
           <button type="button" class="mut-key" onClick={onCancel}>CANCELAR</button>
           <button type="button" ref={primaryRef} class="mut-primary"
-            disabled={canOpenApply && !state.canApply} aria-describedby={`${ids}-why`}
-            onClick={() => {
-              if (canOpenApply) return setSheetKey(confirmKey);
-              focusNext.current = "cards";
+            disabled={canOpenApply && !state.canApply} aria-describedby={`${ids}-why`} aria-haspopup={canOpenApply ? "dialog" : undefined}
+            onClick={(e) => {
+              if (canOpenApply) return editors.open(e.currentTarget, sheetRevision);
+              focusCards.current = true;
               onGenerate();
             }}>{primaryLabel}</button>
         </div>
@@ -596,10 +585,15 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
           role="status" aria-live="polite">{liveText}</div>
       </div>
 
-      {sheet && chosen && (
-        <div class="mut-sheet-back">
-          <div class="mut-sheet" role="alertdialog" aria-modal="true" aria-labelledby={`${ids}-sheet-title`} aria-describedby={`${ids}-sheet-body`}>
-            <span class="mut-sheet-title" id={`${ids}-sheet-title`}>APLICAR VARIANTE {selLabel}</span>
+      {sheet && sheetTarget && selected !== null && editors.mount.current && createPortal(
+        <div class="mut mut-sheet-back">
+          <div class="mut-sheet" role="alertdialog" aria-modal="true" aria-labelledby={`${ids}-sheet-title`} aria-describedby={`${ids}-sheet-body`}
+            onKeyDown={trapDialogTab}>
+            <header class="mut-sheet-head">
+              <button type="button" ref={sheetFirstRef} class="mut-key mut-sheet-back-button"
+                aria-label="Volver" onClick={() => editors.close(sheetTarget.invoker)}>‹ Volver</button>
+              <h2 class="mut-sheet-title" id={`${ids}-sheet-title`} ref={sheetTitleRef}>APLICAR VARIANTE {selLabel}</h2>
+            </header>
             <div class="mut-sheet-lcd">
               {[["ORIGEN", sourceKey], ["VARIANTE", selLabel], ["CAMBIOS", String(state.changedSteps.length)], ["DENSIDAD", signedDelta(state.densityDelta)]].map(([l, v]) => (
                 <span key={l} class="mut-sheet-cell"><span class="mut-lcd-small">{l}</span><span class="mut-lcd-mid">{v}</span></span>
@@ -621,14 +615,18 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
                 : `${selLabel} reemplaza al patrón ${sourceKey} de origen. Se puede deshacer.`}
             </p>
             <div class="mut-sheet-actions">
-              <button type="button" ref={sheetFirstRef} class="mut-key" onClick={closeSheet}>VOLVER</button>
               <button type="button" class="mut-primary" disabled={!state.canApply}
-                onClick={() => { setSheetKey(null); onApply(); }}>
+                onClick={() => {
+                  if (!editors.isOpen()) return;
+                  editors.close(sheetTarget.invoker);
+                  onApply(confirmKey, selected, destination);
+                }}>
                 {over ? `SOBRESCRIBIR ${destination}` : `APLICAR EN ${destination}`}
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        editors.mount.current,
       )}
     </div>
   );

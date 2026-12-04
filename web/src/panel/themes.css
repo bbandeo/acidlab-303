@@ -1,5 +1,5 @@
 /* La estructura compartida no altera la geometría de los tres modelos originales. */
-.panel-body, .tone-block, .timbre, .sequence-block { display: contents; }
+.tone-block, .timbre, .sequence-block { display: contents; }
 .transport-mark, .write-dot, [data-layout="classic"] .m-group-title { display: none; }
 .theme-option .m-item-text { flex: 1; }
 .theme-chip { flex: none; width: 24px; height: 24px; border-radius: 6px; border: 1px solid #686660; background: #202020; }
@@ -118,10 +118,8 @@
 [data-layout="unified"] .tone-block { display: flex; flex-direction: column; gap: clamp(10px, 2.2dvh, 28px); }
 [data-layout="unified"] .lcd {
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-content: space-between;
   padding: clamp(10px, 1.5dvh, 18px) clamp(14px, 4vw, 20px);
-  gap: 6px 16px;
+  gap: 0 8px;
   border-radius: 12px;
   background: var(--display);
   box-shadow: var(--display-shadow);
@@ -293,6 +291,16 @@
   [data-layout="unified"] .k-label { font-size: 8px; letter-spacing: .09em; }
   [data-layout="unified"] .sequence-block { gap: 7px; }
 }
+@media (orientation: landscape) and (min-width: 690px), (orientation: landscape) and (min-width: 520px) and (max-height: 600px) {
+  [data-layout="unified"] .lcd {
+    min-width: calc(184px + 2 * clamp(14px, 4vw, 20px));
+    grid-template-areas: "pattern pattern" "tempo position";
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: space-between;
+    gap: 4px 8px;
+  }
+  [data-layout="unified"] .l-bpm { justify-content: flex-start; }
+}
 @media (max-width: 350px) {
   [data-layout="unified"] .b-sub { display: none; }
   [data-layout="unified"] .hints { font-size: 8px; }
@@ -385,3 +393,11 @@
 [data-layout="unified"] .l-status, [data-layout="unified"] .l-key { color: var(--display-ink); }
 [data-layout="unified"] .m-foot { padding-top: 10px; border-top: 1px solid var(--line); }
 .menu:focus { outline: none; }
+
+@media (max-width: 350px) and (max-height: 640px) {
+  .panel[data-layout="unified"] {
+    gap: 3px;
+    padding-block: calc(6px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-bottom));
+  }
+  [data-layout="unified"] .tone-block, [data-layout="unified"] .sequence-block { gap: 4px; }
+}

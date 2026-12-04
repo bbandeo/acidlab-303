@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { presetPolicy } from "../src/creative/types";
 import {
   auditionId,
@@ -26,6 +26,7 @@ import {
 } from "../src/creative-ui/session";
 import { cloneBank, type PatternKey } from "../src/domain";
 import { SCALES, type ScaleId } from "../src/generator";
+import { backFrom, consumeMutationExit, enterScreen, needsMutationExitConfirmation, replaceSection, type Navigation } from "../src/panel/navigation";
 import { commitHistory, createHistory, createProject, moveHistory, projectText, type Project } from "../src/project";
 
 function explore(project = createProject()) {
@@ -226,6 +227,45 @@ describe("interacciones del panel sobre la sesión", () => {
       expect(configureMutation(open, { ...open.config, policy }).config.policy.harmony.scale).toBe(scale);
     }
     expect(JSON.stringify(project.generator)).toBe(before);
+  });
+});
+
+describe("salir de MUTATE", () => {
+  it("permite volver con la configuración inicial y pide confirmar al modificarla", () => {
+    const { open } = explore();
+    expect(needsMutationExitConfirmation(open)).toBe(false);
+    const configured = configureMutation(open, { ...open.config, intensity: 60 });
+    expect(configured.batch).toBeNull();
+    expect(needsMutationExitConfirmation(configured)).toBe(true);
+  });
+
+  it("seguir explorando conserva el lote, la variante seleccionada y su audición", () => {
+    const { chosen } = explore();
+    const selected = auditionTarget(chosen, true);
+    const mutate = enterScreen("mutate", enterScreen("root", null));
+    const pending: { current: Navigation | null } = { current: { route: replaceSection(mutate, "groove") } };
+    let live: MutationSession | null = chosen;
+    const leave = vi.fn(() => { live = null; });
+    expect(needsMutationExitConfirmation(chosen)).toBe(true);
+    consumeMutationExit(pending, false, leave);
+    consumeMutationExit(pending, true, leave);
+    expect(leave).not.toHaveBeenCalled();
+    expect(live).toBe(chosen);
+    expect(live?.batch).toBe(chosen.batch);
+    expect(live?.selected).toBe(0);
+    expect(auditionTarget(live!, true)).toEqual(selected);
+  });
+
+  it("confirmar devuelve el destino y su foco una sola vez", () => {
+    const root = enterScreen("root", null);
+    const invoker = { id: "menu-entry-mutate", scrollTop: 100 };
+    const mutate = enterScreen("mutate", root, invoker);
+    const next = backFrom(mutate);
+    const pending: { current: typeof next | null } = { current: next };
+    const leave = vi.fn();
+    consumeMutationExit(pending, true, leave);
+    consumeMutationExit(pending, true, leave);
+    expect(leave).toHaveBeenCalledExactlyOnceWith({ route: root, focus: invoker });
   });
 });
 

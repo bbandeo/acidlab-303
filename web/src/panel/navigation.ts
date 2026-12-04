@@ -29,6 +29,8 @@ export interface Route {
   invoker?: MenuFocus | undefined;
 }
 
+export type Navigation = { route: Route | null; focus?: MenuFocus | undefined };
+
 export function adjacentSection(section: Section, direction: SwipeDirection): Section | null {
   const index = SECTIONS.findIndex(({ screen }) => screen === section);
   return SECTIONS[index + (direction === "left" ? 1 : -1)]?.screen ?? null;
@@ -42,10 +44,16 @@ export function replaceSection(route: Route, screen: Section): Route {
   return { ...route, screen };
 }
 
-export function backFrom(route: Route): { route: Route | null; focus?: MenuFocus | undefined } {
+export function backFrom(route: Route): Navigation {
   return { route: route.parent, focus: route.invoker };
 }
 
 export function needsMutationExitConfirmation(session: { generation: number } | null): boolean {
   return !!session && session.generation > 0;
+}
+
+export function consumeMutationExit(pending: { current: Navigation | null }, confirmed: boolean, navigate: (destination: Navigation) => void) {
+  const destination = pending.current;
+  pending.current = null;
+  if (confirmed && destination) navigate(destination);
 }
