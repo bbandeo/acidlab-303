@@ -7,7 +7,7 @@ Formato basado en Keep a Changelog; versionado semántico. La versión es la de 
 Material simplificado.
 
 ### Cambiado
-- MATERIAL ofrece tres modelos con nombre y sin número: Negro puro, Plástico mate (por defecto) y Grafito anodizado.
+- La sección MATERIAL pasa a llamarse TEMAS y muestra sus tres temas, con nombre y sin número, para elegir con un toque: Negro puro, Plástico mate (por defecto) y Grafito anodizado.
 - Los enlaces `?theme=` y las preferencias con ids numerados siguen funcionando; los modelos retirados abren el que comparte acabado.
 
 ### Quitado

@@ -80,7 +80,6 @@ const WAV_LOOPS = [1, 2, 4, 8] as const;
 const TONICS = NOTES.map((value) => ({ value, label: value.replace("#", "♯") }));
 const GENERATOR_SCALES = (Object.keys(SCALES) as ScaleId[]).map((value) => ({ value, label: SCALES[value].label }));
 const GENERATOR_STYLES = (Object.keys(STYLES) as StyleId[]).map((value) => ({ value, label: STYLES[value].label }));
-const MODELS = PANEL_THEMES.map(({ id, label }) => ({ value: id, label }));
 const DELAY_TIMES = DELAY_DIVISIONS.map((value) => ({ value, label: value }));
 const WAV_LOOP_OPTIONS = WAV_LOOPS.map((value) => ({ value, label: String(value) }));
 
@@ -1080,7 +1079,7 @@ export function App() {
       guides: `${MANUALS.length} manual${MANUALS.length === 1 ? "" : "es"} · ${SHEETS.length} hoja${SHEETS.length === 1 ? "" : "s"} de patrón`,
       midi: "Enviar al TD-3 y entrada CC · experimental",
       drafts: `${recoverableDrafts.length} recuperable${recoverableDrafts.length === 1 ? "" : "s"}`,
-      themes: "Elegir modelo del panel",
+      themes: "Acabado y disposición del panel",
       about: `Versión ${version}`,
     };
     return (
@@ -1133,8 +1132,11 @@ export function App() {
           <MenuNote>Todo queda guardado en el dispositivo y se puede consultar sin conexión.</MenuNote>
         </div>}
 
-        {screen === "themes" && <div class="m-list">
-          <ChoiceControl host={editors} label="Modelo" value={themeId} options={MODELS} onApply={changeTheme} />
+        {screen === "themes" && <div class="value-editor-options" role="radiogroup" aria-label="Temas">
+          {PANEL_THEMES.map(({ id, label }) => <label class="value-editor-option" key={id}>
+            <input name="panel-theme" type="radio" checked={id === themeId} onChange={() => changeTheme(id)} />
+            <span>{label}</span>
+          </label>)}
         </div>}
 
         {screen === "gen" && <div class="m-fill">

@@ -11,7 +11,7 @@ export const SECTIONS = [
   { screen: "guides", label: "GUÍAS" },
   { screen: "midi", label: "MIDI" },
   { screen: "drafts", label: "BORRADORES" },
-  { screen: "themes", label: "MATERIAL" },
+  { screen: "themes", label: "TEMAS" },
   { screen: "about", label: "ACERCA DE" },
 ] as const;
 
