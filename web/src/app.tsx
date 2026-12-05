@@ -1114,12 +1114,12 @@ export function App() {
           {SAMPLES.map((s, index) => "error" in s
             ? <ActionRow key={s.file} label={s.title} sub={`${s.detail} · ${s.error}`} disabled onClick={() => {}} />
             : <div key={s.file} class="m-sample">
-              <ActionRow id={`sample-${index}`} label={s.title} sub={s.detail} onClick={(e) => offerImport(s.imported, captureOrigin(e.currentTarget))} />
               <button type="button" class="m-preview" aria-pressed={playing && samplePreview === s.file}
                 aria-label={`${playing && samplePreview === s.file ? "Detener" : "Escuchar"} ${s.title}`}
                 onClick={() => void toggleSamplePreview(s.file, s.imported.pattern)}>
                 {playing && samplePreview === s.file ? "■" : "▶"}
               </button>
+              <ActionRow id={`sample-${index}`} label={s.title} sub={s.detail} onClick={(e) => offerImport(s.imported, captureOrigin(e.currentTarget))} />
             </div>)}
         </div>}
 

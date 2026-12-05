@@ -588,10 +588,12 @@ h1 { margin: 0; font: inherit; }
 /* Resultados de la búsqueda en manuales: el fragmento se lee entero. */
 .m-hits .m-action { padding-block: 14px; }
 .m-hits .m-sub { white-space: normal; max-width: none; line-height: 1.6; }
-/* Ejemplos: la fila importa y el botón de al lado solo escucha. */
-.m-sample { display: flex; align-items: center; border-bottom: 1px solid #161616; }
+/* Ejemplos: Play/Stop en la primera columna solo escucha; el resto de la fila importa. */
+.m-sample { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #161616; }
 .m-sample .m-action { flex: 1; min-width: 0; border-bottom: none; }
-.m-preview { flex: none; width: 40px; height: 40px; margin-right: 4px; padding: 0; background: none; border: 1px solid #262626; border-radius: 6px; color: #8a857e; font-size: 12px; cursor: pointer; }
+.m-sample .m-item-text { min-width: 0; max-width: 100%; }
+.m-sample .m-sub { max-width: 100%; }
+.m-preview { flex: none; width: 44px; height: 44px; padding: 0; background: none; border: 1px solid #262626; border-radius: 6px; color: #8a857e; font-size: 12px; cursor: pointer; }
 .m-preview[aria-pressed="true"] { color: #ff3b2a; border-color: #ff3b2a; }
 .m-preview:active { background: #151515; }
 .m-action-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; }
