@@ -2,6 +2,17 @@
 
 Formato basado en Keep a Changelog; versionado semántico. La versión es la de la app web (`web/package.json`).
 
+## [0.3.2] - 2026-12-05
+
+Material simplificado.
+
+### Cambiado
+- MATERIAL ofrece tres modelos con nombre y sin número: Negro puro, Plástico mate (por defecto) y Grafito anodizado.
+- Los enlaces `?theme=` y las preferencias con ids numerados siguen funcionando; los modelos retirados abren el que comparte acabado.
+
+### Quitado
+- Los modelos Plástico mate clásico, Grafito clásico y Mate · Archivo, junto con el arranque directo en Archivo.
+
 ## [0.3.1] - 2026-12-04
 
 Navegación táctil y escucha de ejemplos.
