@@ -1,0 +1,109 @@
+export type SwipeDirection = "left" | "right";
+
+const EDGE_INSET = 24;
+const HORIZONTAL_THRESHOLD = 48;
+const VERTICAL_THRESHOLD = 12;
+const INTERACTIVE = [
+  "button", "a[href]", "input", "select", "textarea", "label", "summary",
+  "[contenteditable]:not([contenteditable='false'])", "[draggable='true']",
+  "[role='button']", "[role='link']", "[role='tab']", "[role='slider']", "[role='switch']",
+  "[role='checkbox']", "[role='radio']", "[role='textbox']", "[role='combobox']",
+  "[role='spinbutton']", "[tabindex]",
+].join(",");
+
+export function swipeDirection(dx: number, dy: number): SwipeDirection | null {
+  const horizontal = Math.abs(dx);
+  if (horizontal < HORIZONTAL_THRESHOLD || horizontal < 1.5 * Math.abs(dy)) return null;
+  return dx < 0 ? "left" : "right";
+}
+
+// Keep the guard through a synchronous navigation, which may unmount the surface
+// before the browser dispatches the compatibility click.
+function suppressSwipeClick(view: Window, pointerUp: PointerEvent): void {
+  const guard = new AbortController();
+  const options = { capture: true, signal: guard.signal };
+  const timeout = view.setTimeout(clear, 500);
+  function clear() {
+    guard.abort();
+    view.clearTimeout(timeout);
+  }
+  view.addEventListener("pointerdown", clear, options);
+  view.addEventListener("click", (event) => {
+    if (event.detail === 0) return;
+    if ("pointerType" in event && event.pointerType) {
+      if (event.pointerType !== "touch" || event.pointerId !== pointerUp.pointerId) return;
+    } else {
+      // Some engines expose a touch click as MouseEvent with integer coordinates.
+      if (Math.abs(event.clientX - pointerUp.clientX) > 1 ||
+          Math.abs(event.clientY - pointerUp.clientY) > 1) return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    clear();
+  }, options);
+}
+
+/** Bind to the free part of a touch surface styled with touch-action: pan-y pinch-zoom. */
+export function bindSwipeSurface(el: HTMLElement, onSwipe: (direction: SwipeDirection) => void): () => void {
+  const view = el.ownerDocument.defaultView;
+  if (!view) return () => {};
+  let stopTracking: (() => void) | null = null;
+
+  const start = (event: PointerEvent) => {
+    if (stopTracking || !event.isPrimary || event.pointerType !== "touch") return;
+    const { pointerId, clientX, clientY } = event;
+    const viewport = view.visualViewport;
+    const leftEdge = viewport?.offsetLeft ?? 0;
+    const rightEdge = leftEdge + (viewport?.width ?? view.innerWidth);
+    if (clientX - leftEdge < EDGE_INSET || rightEdge - clientX < EDGE_INSET) return;
+    const target = event.target;
+    const interactive = target && "closest" in target ? (target as Element).closest(INTERACTIVE) : null;
+    if (interactive && el.contains(interactive)) return;
+
+    const tracking = new AbortController();
+    const options = { capture: true, signal: tracking.signal };
+    let blocked = false;
+    const stop = () => {
+      tracking.abort();
+      stopTracking = null;
+      if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
+    };
+    stopTracking = stop;
+    view.addEventListener("pointerdown", (second) => {
+      if (second.pointerType === "touch" && second.pointerId !== pointerId) blocked = true;
+    }, options);
+    view.addEventListener("pointermove", (move) => {
+      if (move.pointerId !== pointerId) return;
+      const vertical = Math.abs(move.clientY - clientY);
+      if (vertical > VERTICAL_THRESHOLD && vertical > Math.abs(move.clientX - clientX)) blocked = true;
+    }, options);
+    view.addEventListener("pointerup", (up) => {
+      if (up.pointerId !== pointerId) return;
+      const direction = blocked ? null : swipeDirection(up.clientX - clientX, up.clientY - clientY);
+      stop();
+      if (!direction) return;
+      suppressSwipeClick(view, up);
+      onSwipe(direction);
+    }, options);
+    const cancel = (interrupted: PointerEvent) => {
+      if (interrupted.pointerId === pointerId) stop();
+    };
+    view.addEventListener("pointercancel", cancel, options);
+    el.addEventListener("lostpointercapture", cancel, options);
+    // Browsers can reject capture for synthetic events. Window listeners still follow the ID.
+    try {
+      el.setPointerCapture?.(pointerId);
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "NotFoundError") {
+        stop();
+        throw error;
+      }
+    }
+  };
+
+  el.addEventListener("pointerdown", start);
+  return () => {
+    el.removeEventListener("pointerdown", start);
+    stopTracking?.();
+  };
+}
