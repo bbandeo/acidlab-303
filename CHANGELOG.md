@@ -2,6 +2,16 @@
 
 Formato basado en Keep a Changelog; versionado semántico. La versión es la de la app web (`web/package.json`).
 
+## [0.3.1] - 2026-12-04
+
+Navegación táctil y escucha de ejemplos.
+
+### Cambiado
+- Cada pantalla tiene una sola franja que acepta deslizar, con la misma marca: el LCD cambia de patrón, el paginador del menú cambia de sección y la franja de MUTATE cambia de vista.
+- Los títulos, la confirmación de salida, los selectores y la hoja de aplicar ya no se cierran ni retroceden al deslizar; se cierran con sus botones o Escape.
+- En MUTATE, el paginador ya no desliza; las flechas siguen cambiando de sección.
+- Ejemplos: Play/Stop va primero y a la izquierda, mide 44 × 44 px y escucha sin importar.
+
 ## [0.3.0] - pendiente de publicación
 
 Intelligent Pattern Mutation (Creative Lab A1). Detalle en [`docs/releases/v0.3.0.md`](docs/releases/v0.3.0.md).
