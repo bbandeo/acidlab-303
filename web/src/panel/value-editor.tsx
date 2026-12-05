@@ -1,7 +1,6 @@
 import { createPortal, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { trapDialogTab } from "./menu";
-import { bindSwipeSurface } from "./swipe";
 import { createValueDraft } from "./value-draft";
 
 type Value = string | number;
@@ -101,7 +100,6 @@ function ValueEditor<T extends Value>({ label, value, format, onApply, onClose, 
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
   const [draft] = useState(() => createValueDraft(value));
   const [candidate, setCandidate] = useState(value);
   const [updated, setUpdated] = useState(false);
@@ -124,10 +122,6 @@ function ValueEditor<T extends Value>({ label, value, format, onApply, onClose, 
       draft.cancel();
       latest.current.onClose();
     }
-    let frame = 0;
-    const unbind = title.current && bindSwipeSurface(title.current, (direction) => {
-      if (direction === "right") frame = requestAnimationFrame(dismiss);
-    });
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -135,11 +129,7 @@ function ValueEditor<T extends Value>({ label, value, format, onApply, onClose, 
       dismiss();
     }
     window.addEventListener("keydown", escape, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      unbind?.();
-      window.removeEventListener("keydown", escape, true);
-    };
+    return () => window.removeEventListener("keydown", escape, true);
   }, [draft]);
 
   function cancel() {
@@ -159,7 +149,7 @@ function ValueEditor<T extends Value>({ label, value, format, onApply, onClose, 
         ref={dialog} onKeyDown={trapDialogTab}>
         <header class="value-editor-head">
           <button class="m-icon m-back" type="button" aria-label="Volver" onClick={cancel}>‹ Volver</button>
-          <h2 class="value-editor-title" ref={title}>{label}</h2>
+          <h2 class="value-editor-title">{label}</h2>
         </header>
         <div class="value-editor-body">
           <p class="value-editor-current">Actual <strong>{format(value)}</strong></p>

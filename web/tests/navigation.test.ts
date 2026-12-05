@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adjacentSection, backFrom, enterScreen, replaceSection, type Section } from "../src/panel/navigation";
+import { adjacentSection, backFrom, enterScreen, pagerAcceptsSwipe, replaceSection, SECTIONS, type Section } from "../src/panel/navigation";
 
 describe("menu navigation", () => {
   it.each([
@@ -36,5 +36,16 @@ describe("menu navigation", () => {
     const save = enterScreen("save", pending);
     expect(backFrom(save).route).toBe(pending);
     expect(backFrom(pending).route).toBe(source);
+  });
+});
+
+describe("section pager gesture", () => {
+  it("is reserved for MUTATE views inside MUTATE", () => {
+    expect(pagerAcceptsSwipe("mutate")).toBe(false);
+  });
+
+  it("pages every other section", () => {
+    const others = SECTIONS.map(({ screen }) => screen).filter((screen) => screen !== "mutate");
+    expect(others.every(pagerAcceptsSwipe)).toBe(true);
   });
 });

@@ -20,7 +20,7 @@ import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
 import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, SwitchRow } from "./panel/menu";
-import { adjacentSection, backFrom, consumeMutationExit, enterScreen, needsMutationExitConfirmation, replaceSection, SECTIONS, type MenuFocus, type Navigation, type Route, type Screen, type Section } from "./panel/navigation";
+import { adjacentSection, backFrom, consumeMutationExit, enterScreen, needsMutationExitConfirmation, pagerAcceptsSwipe, replaceSection, SECTIONS, type MenuFocus, type Navigation, type Route, type Screen, type Section } from "./panel/navigation";
 import { bindSwipeSurface, type SwipeDirection } from "./panel/swipe";
 import { ChoiceControl, NumberControl, SeedControl, useValueEditorHost } from "./panel/value-editor";
 import { MutationPanel } from "./creative-ui/mutation-panel";
@@ -1092,6 +1092,7 @@ export function App() {
           label: section.label,
           previous: adjacentSection(section.screen, "right") !== null,
           next: adjacentSection(section.screen, "left") !== null,
+          swipe: pagerAcceptsSwipe(section.screen),
           onPage: pageMenu,
         }}>
         {screen === "root" && <div class="m-sections"><div class="m-list">
@@ -1357,7 +1358,7 @@ export function App() {
         <div class="l-pattern-nav" role="group" aria-label={`Patrón actual ${key}`}>
           <button type="button" class="l-pattern-arrow" aria-label="Patrón anterior" disabled={key === PATTERN_KEYS[0]}
             onClick={() => pagePattern("right")}>‹</button>
-          <div class="l-pattern-swipe" ref={patternSwipe}>
+          <div class="l-pattern-swipe swipe-strip" ref={patternSwipe}>
             {msg && !msg.error ? <span class="l-msg" role="status">{msg.text}</span> : <span class="l-name">{bank.name}</span>}
             <span class="l-key" aria-hidden="true">{key}</span>
           </div>

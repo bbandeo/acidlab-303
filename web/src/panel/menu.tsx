@@ -15,7 +15,7 @@ interface ShellProps {
   notice?: ComponentChildren;
   navigationBlocked?: boolean;
   covered?: boolean;
-  pager?: { label: string; previous: boolean; next: boolean; onPage: (direction: SwipeDirection) => void } | undefined;
+  pager?: { label: string; previous: boolean; next: boolean; swipe: boolean; onPage: (direction: SwipeDirection) => void } | undefined;
   children: ComponentChildren;
 }
 
@@ -52,28 +52,21 @@ function bindMenuSwipe(surface: HTMLElement, onSwipe: (direction: SwipeDirection
   };
 }
 
-/** Pantalla aparte del aparato con superficies distintas para retroceso y paginación. */
+/** Pantalla aparte del aparato. Sólo el paginador inferior acepta deslizamiento, y no en todas las secciones. */
 export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bodyRef, focus, navigationBlocked, covered, pager, notice, children }: ShellProps) {
   const root = useRef<HTMLDivElement>(null);
-  const head = useRef<HTMLSpanElement>(null);
   const paging = useRef<HTMLSpanElement>(null);
-  const callbacks = useRef({ onBack, pager });
-  callbacks.current = { onBack, pager };
-  const showPager = !!pager;
+  const callbacks = useRef(pager);
+  callbacks.current = pager;
+  const pagerSwipe = !!pager?.swipe;
   const focusedRoute = useRef<Route | null>(null);
   const restoredFocus = useRef<MenuFocus | undefined>(undefined);
 
+  // El paginador no se desmonta al cambiar de sección: pagerSwipe re-evalúa el enlace en cada una.
   useLayoutEffect(() => {
-    if (!head.current || navigationBlocked || covered) return;
-    return bindMenuSwipe(head.current, (direction) => {
-      if (direction === "right") callbacks.current.onBack();
-    });
-  }, [navigationBlocked, covered]);
-
-  useLayoutEffect(() => {
-    if (!paging.current || navigationBlocked || covered) return;
-    return bindMenuSwipe(paging.current, (direction) => callbacks.current.pager?.onPage(direction));
-  }, [showPager, navigationBlocked, covered]);
+    if (!paging.current || !pagerSwipe || navigationBlocked || covered) return;
+    return bindMenuSwipe(paging.current, (direction) => callbacks.current?.onPage(direction));
+  }, [pagerSwipe, navigationBlocked, covered]);
 
   useLayoutEffect(() => {
     if (!root.current || !bodyRef.current) return;
@@ -108,13 +101,13 @@ export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bod
       }}>
       <div class="m-head">
         <button class="m-icon m-back" aria-label="Volver" disabled={navigationBlocked} onClick={onBack}>‹ Volver</button>
-        <span class="m-title" ref={head}>{title}</span>
+        <span class="m-title">{title}</span>
         <button class="m-icon" aria-label="Cerrar menú" disabled={navigationBlocked} onClick={onClose}>✕</button>
       </div>
       <div class="m-body" ref={bodyRef} inert={navigationBlocked}>{children}</div>
       {pager && <nav class="m-page" aria-label="Secciones del menú">
         <button class="m-icon" aria-label="Sección anterior" disabled={navigationBlocked || !pager.previous} onClick={() => pager.onPage("right")}>‹</button>
-        <span class="m-page-swipe" ref={paging}>{pager.label}</span>
+        <span class={pager.swipe ? "m-page-swipe swipe-strip" : "m-page-label"} ref={paging}>{pager.label}</span>
         <button class="m-icon" aria-label="Sección siguiente" disabled={navigationBlocked || !pager.next} onClick={() => pager.onPage("left")}>›</button>
       </nav>}
       <div class="m-foot"><span>ACIDLAB 303</span><span class="m-foot-name">{footer}</span></div>
@@ -177,17 +170,10 @@ export function PrimaryButton({ id, children, onClick, disabled, type = "button"
 }
 
 export function MenuConfirmation({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
-  const heading = useRef<HTMLHeadingElement>(null);
   const stay = useRef<HTMLButtonElement>(null);
-  const dismiss = useRef(onCancel);
-  dismiss.current = onCancel;
 
   useLayoutEffect(() => {
     stay.current?.focus({ preventScroll: true });
-    if (!heading.current) return;
-    return bindMenuSwipe(heading.current, (direction) => {
-      if (direction === "right") dismiss.current();
-    });
   }, []);
 
   return <div class="m-menu-confirm">
@@ -199,7 +185,7 @@ export function MenuConfirmation({ onCancel, onConfirm }: { onCancel: () => void
           onCancel();
         } else trapDialogTab(e);
       }}>
-      <h2 id="mutate-exit-title" class="m-title" ref={heading}>¿Salir de MUTATE?</h2>
+      <h2 id="mutate-exit-title" class="m-title">¿Salir de MUTATE?</h2>
       <button class="m-secondary" ref={stay} onClick={onCancel}>Seguir explorando</button>
       <PrimaryButton onClick={onConfirm}>Salir de MUTATE</PrimaryButton>
     </div>

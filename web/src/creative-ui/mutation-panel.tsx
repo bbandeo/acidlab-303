@@ -213,7 +213,6 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
   const tabSwipe = useRef<HTMLDivElement>(null);
   const sheetFirstRef = useRef<HTMLButtonElement>(null);
-  const sheetTitleRef = useRef<HTMLHeadingElement>(null);
   const sheetTarget = editors.active?.invoker === primaryRef.current ? editors.active : null;
   const sheet = !!sheetTarget && sheetTarget.revision === sheetRevision && state.canApply;
 
@@ -232,10 +231,6 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
       return;
     }
     sheetFirstRef.current?.focus({ preventScroll: true });
-    let frame = 0;
-    const unbind = sheetTitleRef.current && bindSwipeSurface(sheetTitleRef.current, (direction) => {
-      if (direction === "right") frame = requestAnimationFrame(() => editors.close(invoker));
-    });
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -243,11 +238,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
       editors.close(invoker);
     }
     window.addEventListener("keydown", escape, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      unbind?.();
-      window.removeEventListener("keydown", escape, true);
-    };
+    return () => window.removeEventListener("keydown", escape, true);
   }, [sheet, sheetTarget]);
 
   useLayoutEffect(() => {
@@ -547,7 +538,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
               </button>
             ))}
           </div>
-          <div class="mut-tab-swipe" aria-hidden="true" ref={tabSwipe}>‹ Deslizá ›</div>
+          <div class="mut-tab-swipe swipe-strip" aria-hidden="true" ref={tabSwipe}>{VIEWS.find(({ id }) => id === view)?.label}</div>
         </div>
       </div>
 
@@ -592,7 +583,7 @@ export function MutationPanel(props: MutationPanelProps): JSX.Element {
             <header class="mut-sheet-head">
               <button type="button" ref={sheetFirstRef} class="mut-key mut-sheet-back-button"
                 aria-label="Volver" onClick={() => editors.close(sheetTarget.invoker)}>‹ Volver</button>
-              <h2 class="mut-sheet-title" id={`${ids}-sheet-title`} ref={sheetTitleRef}>APLICAR VARIANTE {selLabel}</h2>
+              <h2 class="mut-sheet-title" id={`${ids}-sheet-title`}>APLICAR VARIANTE {selLabel}</h2>
             </header>
             <div class="mut-sheet-lcd">
               {[["ORIGEN", sourceKey], ["VARIANTE", selLabel], ["CAMBIOS", String(state.changedSteps.length)], ["DENSIDAD", signedDelta(state.densityDelta)]].map(([l, v]) => (

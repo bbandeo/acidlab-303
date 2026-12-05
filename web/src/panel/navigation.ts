@@ -36,6 +36,11 @@ export function adjacentSection(section: Section, direction: SwipeDirection): Se
   return SECTIONS[index + (direction === "left" ? 1 : -1)]?.screen ?? null;
 }
 
+/** En MUTATE el deslizamiento cambia de vista; las secciones se cambian con las flechas. */
+export function pagerAcceptsSwipe(section: Section): boolean {
+  return section !== "mutate";
+}
+
 export function enterScreen(screen: Screen, parent: Route | null, invoker?: MenuFocus): Route {
   return { screen, parent, invoker };
 }

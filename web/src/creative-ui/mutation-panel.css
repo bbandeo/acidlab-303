@@ -67,9 +67,8 @@
 .mut-tab-strip { display: grid; gap: 4px; }
 .mut-tabs { display: grid; grid-template-columns: repeat(3, minmax(44px, 1fr)); border-bottom: 1px solid var(--mu-line); }
 .mut-tab-swipe {
-  display: grid; place-items: center; min-width: 96px; min-height: 44px; border-bottom: 1px solid var(--mu-line);
+  display: grid; place-items: center; min-width: 96px; border-bottom: 1px solid var(--mu-line);
   color: var(--mu-ink2); font: 600 11px var(--mu-ui); letter-spacing: .12em; text-transform: uppercase;
-  touch-action: pan-y pinch-zoom;
 }
 @media (min-width: 520px) {
   .mut-tab-strip { grid-template-columns: minmax(0, 1fr) minmax(96px, 24%); }
@@ -249,7 +248,7 @@
 .mut-sheet-back-button { flex: none; min-height: 44px; min-width: 64px; }
 .mut-sheet-title {
   display: flex; align-items: center; flex: 1; min-height: 44px; margin: 0;
-  font: 700 15px var(--mu-ui); letter-spacing: .12em; touch-action: pan-y pinch-zoom;
+  font: 700 15px var(--mu-ui); letter-spacing: .12em;
 }
 .mut-sheet-lcd {
   display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 10px; padding: 10px 12px;

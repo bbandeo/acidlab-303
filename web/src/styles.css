@@ -116,11 +116,29 @@ h1 { margin: 0; font: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 44px;
   padding-inline: 6px;
+}
+/* Franja de navegación gestual: la misma marca en el LCD, el paginador del menú y las vistas de MUTATE.
+   Fuera de estas franjas, toque, scroll, pellizco y arrastre conservan su función. */
+.swipe-strip {
+  position: relative;
+  min-height: 44px;
   touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
+}
+.swipe-strip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: .35;
+  translate: -50% 0;
+  pointer-events: none;
 }
 .l-pattern-arrow {
   min-height: 44px;
@@ -634,24 +652,21 @@ h1 { margin: 0; font: inherit; }
 
 .m-back { width: auto; min-width: 64px; padding-inline: 7px; font: inherit; font-size: 11px; }
 .m-head .m-icon { flex: none; }
-.m-title, .m-page-swipe {
+.m-title, .m-page-swipe, .m-page-label {
   display: grid;
   place-items: center;
   min-width: 0;
   min-height: 44px;
   text-align: center;
-  touch-action: pan-y pinch-zoom;
-  user-select: none;
-  -webkit-user-select: none;
 }
 .m-title { flex: 1; padding-inline: 4px; }
 .m-page { display: grid; grid-template-columns: 44px minmax(96px, 1fr) 44px; align-items: center; gap: 8px; flex: none; }
-.m-page-swipe {
+.m-page-swipe, .m-page-label {
   font-size: 11px;
   letter-spacing: .08em;
   color: var(--ink-2);
-  border-block: 1px solid var(--line);
 }
+.m-page-swipe { border-block: 1px solid var(--line); }
 .m-menu-confirm {
   position: absolute;
   inset: 0;
@@ -744,9 +759,6 @@ h1 { margin: 0; font: inherit; }
   font: 700 13px var(--mono);
   letter-spacing: .1em;
   text-transform: uppercase;
-  touch-action: pan-y pinch-zoom;
-  user-select: none;
-  -webkit-user-select: none;
 }
 .value-editor-body {
   min-height: 88px;
