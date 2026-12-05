@@ -80,7 +80,7 @@ const WAV_LOOPS = [1, 2, 4, 8] as const;
 const TONICS = NOTES.map((value) => ({ value, label: value.replace("#", "♯") }));
 const GENERATOR_SCALES = (Object.keys(SCALES) as ScaleId[]).map((value) => ({ value, label: SCALES[value].label }));
 const GENERATOR_STYLES = (Object.keys(STYLES) as StyleId[]).map((value) => ({ value, label: STYLES[value].label }));
-const MODELS = PANEL_THEMES.map(({ id, label }) => ({ value: id, label: `${id} · ${label}` }));
+const MODELS = PANEL_THEMES.map(({ id, label }) => ({ value: id, label }));
 const DELAY_TIMES = DELAY_DIVISIONS.map((value) => ({ value, label: value }));
 const WAV_LOOP_OPTIONS = WAV_LOOPS.map((value) => ({ value, label: String(value) }));
 
@@ -156,7 +156,7 @@ export function App() {
   const onControlChange = useRef<(cc: number, value: number) => void>(() => {});
   const [wavLoops, setWavLoops] = useState<(typeof WAV_LOOPS)[number]>(2);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [navigation, setNavigation] = useState<Navigation>(() => ({ route: model.opensFile ? enterScreen("file", null) : null }));
+  const [navigation, setNavigation] = useState<Navigation>({ route: null });
   const { route } = navigation;
   const screen = route?.screen ?? null;
   const editors = useValueEditorHost(sessionId, route);
@@ -1031,8 +1031,7 @@ export function App() {
     const url = new URL(location.href);
     url.searchParams.set("theme", next);
     window.history.replaceState(null, "", url);
-    if (getPanelTheme(next).opensFile) setNavigation({ route: enterScreen("file", null) });
-    else closeRoute();
+    closeRoute();
   }
 
   function renderGeneratorControls(quick: boolean) {
@@ -1053,7 +1052,7 @@ export function App() {
     ? recoverable ? "Borrador local" : draftError ? "Cambios sin guardar · borrador no disponible" : "Cambios sin guardar"
     : target ? `Guardado en ${target.folder?.name ?? target.name}` : "Sesión abierta";
   const status = dirty ? (draftError ? "● EDIT !" : "● EDIT") : target ? "SAVED" : "NEW";
-  const themeLabel = `${model.id} · ${model.label}`;
+  const themeLabel = model.label;
   const negro = theme === "negro";
 
   const section = SECTIONS.find((entry) => entry.screen === screen);

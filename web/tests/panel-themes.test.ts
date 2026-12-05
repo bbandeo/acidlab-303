@@ -1,23 +1,28 @@
 import { expect, it } from "vitest";
-import { getPanelTheme, PANEL_THEMES, resolvePanelTheme } from "../src/panel/themes";
+import { PANEL_THEMES, resolvePanelTheme } from "../src/panel/themes";
 
-it("maps each of the six handoff models to its exact finish and opening view", () => {
-  expect(PANEL_THEMES.map(({ id, finish, unified, opensFile }) => [id, finish, unified, opensFile])).toEqual([
-    ["1", "mate", false, false], ["2", "grafito", false, false], ["3", "negro", false, false],
-    ["4", "mate", true, false], ["5", "mate", true, true], ["6", "grafito", true, false],
+it("keeps three named models, each with its own finish and layout", () => {
+  expect(PANEL_THEMES.map(({ id, label, finish, unified }) => [id, label, finish, unified])).toEqual([
+    ["negro", "Negro puro", "negro", false],
+    ["mate", "Plástico mate", "mate", true],
+    ["grafito", "Grafito anodizado", "grafito", true],
   ]);
 });
 
 it("honors direct preview links and remembers an existing material preference", () => {
-  expect(resolvePanelTheme("6", "1")).toBe("6");
-  expect(resolvePanelTheme("9", "3")).toBe("3");
-  expect(resolvePanelTheme(null, "5")).toBe("5");
-  expect(resolvePanelTheme(null, null)).toBe("4");
-  expect(getPanelTheme("5").opensFile).toBe(true);
+  expect(resolvePanelTheme("grafito", "negro")).toBe("grafito");
+  expect(resolvePanelTheme("otro", "negro")).toBe("negro");
+  expect(resolvePanelTheme(null, "grafito")).toBe("grafito");
+  expect(resolvePanelTheme(null, null)).toBe("mate");
 });
 
-it("maps 0.1.0 ids from old links and saved preferences", () => {
-  expect(resolvePanelTheme("2c", null)).toBe("6");
-  expect(resolvePanelTheme(null, "2b")).toBe("5");
-  expect(resolvePanelTheme(null, "1a")).toBe("1");
+it("maps numbered ids from old links and saved preferences, including retired models", () => {
+  expect(resolvePanelTheme("3", null)).toBe("negro");
+  expect(resolvePanelTheme("4", null)).toBe("mate");
+  expect(resolvePanelTheme(null, "6")).toBe("grafito");
+  expect(resolvePanelTheme(null, "1")).toBe("mate");
+  expect(resolvePanelTheme(null, "2")).toBe("grafito");
+  expect(resolvePanelTheme(null, "5")).toBe("mate");
+  expect(resolvePanelTheme("2c", null)).toBe("grafito");
+  expect(resolvePanelTheme(null, "1c")).toBe("negro");
 });
