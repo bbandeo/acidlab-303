@@ -45,7 +45,25 @@ async function transaction<T>(
 
 export const putDraft = (draft: Draft) =>
   transaction("drafts", "readwrite", (store) => store.put(draft, [draft.project.id, draft.session]));
-export const putSaved = (project: Project, target: FileTarget, session: string) =>
+/** Borra esas versiones; si otra pestaña ya escribió una más nueva con la misma clave, la conserva. */
+export async function deleteDrafts(drafts: readonly Draft[]): Promise<void> {
+  if (drafts.length === 0) return;
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("drafts", "readwrite");
+    const store = tx.objectStore("drafts");
+    for (const draft of drafts) {
+      const key = [draft.project.id, draft.session];
+      const read = store.get(key);
+      read.onsuccess = () => {
+        if ((read.result as Draft | undefined)?.updated === draft.updated) store.delete(key);
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("La transacción local se interrumpió"));
+  });
+}
+export const putSaved =(project: Project, target: FileTarget, session: string) =>
   transaction("saved", "readwrite", (store) => store.put({
     baseline: projectText(project), target, session, updated: Date.now(),
   }, [project.id, session]));

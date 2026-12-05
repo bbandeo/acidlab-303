@@ -88,7 +88,13 @@ h1 { margin: 0; font: inherit; }
 .b-sub { font-size: 10px; font-weight: 600; letter-spacing: .24em; margin-left: 6px; white-space: nowrap; }
 .brand-led { display: none; }
 .menu-btn { position: relative; height: 34px; padding: 0 14px; font-size: 11px; letter-spacing: .2em; }
-.menu-dot { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--red); box-shadow: 0 0 6px var(--red); }
+.menu-badge {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 9px;
+  background: var(--red); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: 0;
+  box-shadow: 0 0 6px var(--red);
+}
+.menu-badge.inline { position: static; flex: none; margin-inline-start: 8px; }
 
 /* Display */
 .lcd {

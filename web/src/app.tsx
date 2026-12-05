@@ -6,7 +6,7 @@ import { CC_VOLUME, ccToTone, ccToVolume, listenControlChange, midiFlagEnabled, 
 import { MidiPanel } from "./midi-panel";
 import { addTap, BPM_RANGE, createProject, DEFAULT_GENERATOR, DEFAULT_TONE, DELAY_DIVISIONS, GROOVE_CONTROLS, newId, parseGenerator, parseProjectText, previewTone, projectText, tapBpm, TONE_CONTROLS, WAVEFORMS, type DelayDivision, type GrooveKey, type Project, type ToneKey, type Waveform } from "./project";
 import { allowWrite, createExport, fileName, fingerprint, pickers, projectFile, writeExport, writeProject, type ExportBatch, type FileTarget, type Folder } from "./project-files";
-import { getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
+import { deleteDrafts, getDrafts, getFolder, getSavedTarget, putFolder, putSaved, type Draft } from "./project-storage";
 import { MANUALS, SHEETS } from "./guides";
 import { ManualAsk } from "./manual-ask";
 import { SAMPLES } from "./samples";
@@ -18,6 +18,7 @@ import { zipFiles } from "./zip";
 import { dragValue, sliderKey, THEMES, trackDrag } from "./panel/gesture";
 import { Knob } from "./panel/knob";
 import { Scope } from "./panel/scope";
+import { draftKey, parseSeen, splitDrafts, unseenDrafts } from "./panel/draft-inbox";
 import { getPanelTheme, PANEL_THEMES, resolvePanelTheme, type PanelTheme } from "./panel/themes";
 import { ActionRow, InfoRow, MenuItem, MenuNote, MenuShell, PrimaryButton, MenuConfirmation, SwitchRow } from "./panel/menu";
 import { adjacentSection, backFrom, consumeMutationExit, enterScreen, needsMutationExitConfirmation, pagerAcceptsSwipe, replaceSection, SECTIONS, type MenuFocus, type Navigation, type Route, type Screen, type Section } from "./panel/navigation";
@@ -167,8 +168,9 @@ export function App() {
   const leaveMutationRef = useRef<Navigation | null>(null);
   const [folder, setFolder] = useState<Folder>();
   const [drafts, setDrafts] = useState<Draft[]>([]);
-  const recoverableDrafts = drafts.filter((draft) => draft.session !== sessionId);
-  const offeredRecovery = useRef(false);
+  const recoverableDrafts = splitDrafts(drafts, sessionId).shown;
+  const [seenDrafts, setSeenDrafts] = useState(() => parseSeen(getPref("seenDrafts")));
+  const newDrafts = unseenDrafts(recoverableDrafts, seenDrafts);
   const [legacy, setLegacy] = useState(listBanks);
   const [pendingSeq, setPendingSeq] = useState<SeqImport | null>(null);
   const [destination, setDestination] = useState<PatternKey>("A");
@@ -293,20 +295,19 @@ export function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEMES.find((t) => t.id === theme)!.color);
   }, [theme]);
 
-  // Borradores: se consultan al abrir y cada vez que se ve el menú. La primera vez que aparecen
-  // borradores de otra sesión, el menú se abre en BORRADORES (antes era una tarjeta al pie).
+  // Borradores: se consultan en el panel, en el menú y en BORRADORES. La app siempre abre en el panel;
+  // los que todavía no se vieron se marcan con un badge en MENU y en BORRADORES. Se conservan los cinco
+  // más nuevos de otras sesiones y se borran los demás.
   useEffect(() => {
-    if (offeredRecovery.current && screen !== "root" && screen !== "drafts") return;
+    if (screen !== null && screen !== "root" && screen !== "drafts") return;
     let active = true;
     const refresh = () => {
       void getDrafts().then((items) => {
         if (!active) return;
-        setDrafts(items);
-        if (!offeredRecovery.current) {
-          offeredRecovery.current = true;
-          if (items.some((d) => d.session !== sessionId)) setNavigation((n) => n.route ? n : { route: enterScreen("drafts", null) });
-        }
-      }).catch(() => { offeredRecovery.current = true; });
+        const { excess } = splitDrafts(items, sessionId);
+        setDrafts(items.filter((item) => !excess.includes(item)));
+        void deleteDrafts(excess).catch(() => {});
+      }).catch(() => {});
     };
     refresh();
     window.addEventListener("focus", refresh);
@@ -315,6 +316,16 @@ export function App() {
       window.removeEventListener("focus", refresh);
     };
   }, [screen, sessionId]);
+
+  // Ver BORRADORES marca como vistos los que se muestran.
+  const shownKeys = recoverableDrafts.map(draftKey).join("\n");
+  useEffect(() => {
+    if (screen !== "drafts") return;
+    const keys = shownKeys ? shownKeys.split("\n") : [];
+    if (seenDrafts.size === keys.length && keys.every((key) => seenDrafts.has(key))) return;
+    setPref("seenDrafts", JSON.stringify(keys));
+    setSeenDrafts(new Set(keys));
+  }, [screen, shownKeys, seenDrafts]);
 
   useEffect(() => {
     if (!midiAccess || !ccInput) return;
@@ -1096,6 +1107,7 @@ export function App() {
         {screen === "root" && <div class="m-sections"><div class="m-list">
           {SECTIONS.map(({ screen: sibling, label }) => <MenuItem key={sibling} id={`menu-entry-${sibling}`}
             label={label} sub={menuDetails[sibling]} value={sibling === "themes" ? themeLabel : undefined}
+            badge={sibling === "drafts" ? newDrafts : 0}
             onClick={(e) => openSection(sibling, e.currentTarget)} />)}
         </div></div>}
         {screen === "about" && <div class="m-fill">
@@ -1349,7 +1361,7 @@ export function App() {
         {model.unified && <Scope synth={synth} playing={playing && !screen} />}
         <button class="btn menu-btn" id="panel-menu" ref={menuButton} aria-haspopup="dialog"
           onClick={(e) => setNavigation({ route: enterScreen("root", null, captureOrigin(e.currentTarget).focus) })}>
-          MENU{recoverableDrafts.length > 0 && <span class="menu-dot" aria-label="Hay borradores" />}
+          MENU{newDrafts > 0 && <span class="menu-badge" aria-label={`${newDrafts} borrador${newDrafts === 1 ? "" : "es"} sin ver`}>{newDrafts}</span>}
         </button>
       </header>
 

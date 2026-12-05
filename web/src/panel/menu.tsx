@@ -117,10 +117,11 @@ export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bod
 }
 
 /** Entrada del menú raíz: título, subtítulo y ›, o un valor a la derecha. */
-export function MenuItem({ id, label, sub, value, onClick }: { id?: string; label: string; sub: string; value?: string | undefined; onClick: (e: TargetedMouseEvent<HTMLButtonElement>) => void }) {
+export function MenuItem({ id, label, sub, value, badge = 0, onClick }: { id?: string; label: string; sub: string; value?: string | undefined; badge?: number; onClick: (e: TargetedMouseEvent<HTMLButtonElement>) => void }) {
   return (
     <button class="m-item" id={id} onClick={onClick}>
       <span class="m-item-text"><span class="m-item-label">{label}</span><span class="m-sub">{sub}</span></span>
+      {badge > 0 && <span class="menu-badge inline" aria-label={`${badge} sin ver`}>{badge}</span>}
       {value ? <span class="m-value">{value}</span> : <span class="m-chev" aria-hidden="true">›</span>}
     </button>
   );

@@ -9,6 +9,8 @@ Material simplificado.
 ### Cambiado
 - La sección MATERIAL pasa a llamarse TEMAS y muestra sus tres temas, con nombre y sin número, para elegir con un toque: Negro puro, Plástico mate (por defecto) y Grafito anodizado.
 - Los enlaces `?theme=` y las preferencias con ids numerados siguen funcionando; los modelos retirados abren el que comparte acabado.
+- La app abre siempre en el panel principal. Los borradores que todavía no se vieron se marcan con un badge rojo en MENU y en BORRADORES; abrir BORRADORES los da por vistos.
+- Se conservan como máximo cinco borradores recuperables, los más nuevos; los demás se borran.
 
 ### Quitado
 - Los modelos Plástico mate clásico, Grafito clásico y Mate · Archivo, junto con el arranque directo en Archivo.
