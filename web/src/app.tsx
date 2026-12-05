@@ -689,6 +689,14 @@ export function App() {
     }
   }
 
+  /** Con `autoUpdate`, si `update()` encuentra un service worker nuevo, la página se recarga sola al activarlo. */
+  async function checkUpdate() {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (!registration) return info("Sin service worker: recargá la página");
+    await registration.update();
+    info(registration.installing || registration.waiting ? "Bajando la versión nueva…" : "Ya tenés la última versión");
+  }
+
   function setMenuOperation(next: typeof menuOperation) {
     menuOperationRef.current = next;
     setMenuOperationState(next);
@@ -1096,6 +1104,7 @@ export function App() {
             <InfoRow label="APP" value="Acidlab 303" />
             <InfoRow label="VERSIÓN" value={version} />
             <InfoRow label="PARA" value="Behringer TD-3" />
+            <ActionRow id="about-update" label="Buscar actualización" sub="Si hay versión nueva, la baja y recarga" onClick={(e) => void runMenuOperation(checkUpdate, captureOrigin(e.currentTarget))} />
           </div>
           <MenuNote>Generador y editor de patrones ácidos para Behringer TD-3. Funciona sin conexión una vez instalada.</MenuNote>
         </div>}
