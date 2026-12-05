@@ -43,8 +43,11 @@ function suppressSwipeClick(view: Window, pointerUp: PointerEvent): void {
   }, options);
 }
 
-/** Bind to the free part of a touch surface styled with touch-action: pan-y pinch-zoom. */
-export function bindSwipeSurface(el: HTMLElement, onSwipe: (direction: SwipeDirection) => void): () => void {
+/** Bind to the free part of a touch surface styled with touch-action: pan-y pinch-zoom.
+ *  `accept` narrows where a gesture may start inside `el`. */
+export function bindSwipeSurface(
+  el: HTMLElement, onSwipe: (direction: SwipeDirection) => void, accept?: (event: PointerEvent) => boolean,
+): () => void {
   const view = el.ownerDocument.defaultView;
   if (!view) return () => {};
   let stopTracking: (() => void) | null = null;
@@ -59,6 +62,7 @@ export function bindSwipeSurface(el: HTMLElement, onSwipe: (direction: SwipeDire
     const target = event.target;
     const interactive = target && "closest" in target ? (target as Element).closest(INTERACTIVE) : null;
     if (interactive && el.contains(interactive)) return;
+    if (accept && !accept(event)) return;
 
     const tracking = new AbortController();
     const options = { capture: true, signal: tracking.signal };

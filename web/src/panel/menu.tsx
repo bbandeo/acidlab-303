@@ -40,22 +40,24 @@ export function trapDialogTab(event: TargetedKeyboardEvent<HTMLElement>) {
   }
 }
 
-function bindMenuSwipe(surface: HTMLElement, onSwipe: (direction: SwipeDirection) => void) {
+function bindMenuSwipe(surface: HTMLElement, onSwipe: (direction: SwipeDirection) => void, accept?: (event: PointerEvent) => boolean) {
   let frame = 0;
   const unbind = bindSwipeSurface(surface, (direction) => {
     // Dejá que Chrome entregue touchend antes de desmontar el objetivo del gesto.
     frame = requestAnimationFrame(() => onSwipe(direction));
-  });
+  }, accept);
   return () => {
     cancelAnimationFrame(frame);
     unbind();
   };
 }
 
-/** Pantalla aparte del aparato. Sólo el paginador inferior acepta deslizamiento, y no en todas las secciones. */
+/** Pantalla aparte del aparato. Sólo el paginador inferior y lo que queda debajo (el pie) aceptan deslizamiento,
+ *  y no en todas las secciones. */
 export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bodyRef, focus, navigationBlocked, covered, pager, notice, children }: ShellProps) {
   const root = useRef<HTMLDivElement>(null);
   const paging = useRef<HTMLSpanElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const callbacks = useRef(pager);
   callbacks.current = pager;
   const pagerSwipe = !!pager?.swipe;
@@ -64,8 +66,16 @@ export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bod
 
   // El paginador no se desmonta al cambiar de sección: pagerSwipe re-evalúa el enlace en cada una.
   useLayoutEffect(() => {
-    if (!paging.current || !pagerSwipe || navigationBlocked || covered) return;
-    return bindMenuSwipe(paging.current, (direction) => callbacks.current?.onPage(direction));
+    if (!paging.current || !root.current || !pagerSwipe || navigationBlocked || covered) return;
+    const page = (direction: SwipeDirection) => callbacks.current?.onPage(direction);
+    const unbindPager = bindMenuSwipe(paging.current, page);
+    // El pie y el margen inferior del menú: todo lo que queda debajo del paginador.
+    const unbindFoot = bindMenuSwipe(root.current, page,
+      (event) => !!foot.current && event.clientY >= foot.current.getBoundingClientRect().top);
+    return () => {
+      unbindPager();
+      unbindFoot();
+    };
   }, [pagerSwipe, navigationBlocked, covered]);
 
   useLayoutEffect(() => {
@@ -110,7 +120,7 @@ export function MenuShell({ route, title, footer, onBack, onClose, onEscape, bod
         <span class={pager.swipe ? "m-page-swipe swipe-strip" : "m-page-label"} ref={paging}>{pager.label}</span>
         <button class="m-icon" aria-label="Sección siguiente" disabled={navigationBlocked || !pager.next} onClick={() => pager.onPage("left")}>›</button>
       </nav>}
-      <div class="m-foot"><span>ACIDLAB 303</span><span class="m-foot-name">{footer}</span></div>
+      <div class="m-foot" ref={foot}><span>ACIDLAB 303</span><span class="m-foot-name">{footer}</span></div>
       {notice}
     </div>
   );

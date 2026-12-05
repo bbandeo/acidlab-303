@@ -28,7 +28,7 @@ function event(type: string, fields: Partial<TestPointer> & { detail?: number } 
   });
 }
 
-function fixture(visualViewport?: { offsetLeft: number; width: number }) {
+function fixture(visualViewport?: { offsetLeft: number; width: number }, accept?: (event: PointerEvent) => boolean) {
   const view = Object.assign(new EventTarget(), {
     innerWidth: 320,
     visualViewport,
@@ -44,7 +44,7 @@ function fixture(visualViewport?: { offsetLeft: number; width: number }) {
     releasePointerCapture: vi.fn(),
   });
   const onSwipe = vi.fn();
-  const unbind = bindSwipeSurface(surface as unknown as HTMLElement, onSwipe);
+  const unbind = bindSwipeSurface(surface as unknown as HTMLElement, onSwipe, accept);
   return {
     surface, onSwipe, unbind,
     start: (fields?: Partial<TestPointer>) => surface.dispatchEvent(event("pointerdown", fields)),
@@ -102,6 +102,18 @@ describe("bindSwipeSurface", () => {
     f.end(220, 110);
     expect(f.surface.setPointerCapture).not.toHaveBeenCalled();
     expect(f.onSwipe).not.toHaveBeenCalled();
+    f.unbind();
+  });
+
+  it("starts only where the optional filter accepts, such as below the transport bar", () => {
+    const f = fixture(undefined, (e) => e.clientY >= 100);
+    f.start({ clientY: 99 });
+    f.end(220, 99);
+    expect(f.surface.setPointerCapture).not.toHaveBeenCalled();
+    expect(f.onSwipe).not.toHaveBeenCalled();
+    f.start({ clientY: 100 });
+    f.end(220, 100);
+    expect(f.onSwipe).toHaveBeenCalledExactlyOnceWith("right");
     f.unbind();
   });
 

@@ -133,6 +133,9 @@ h1 { margin: 0; font: inherit; }
   user-select: none;
   -webkit-user-select: none;
 }
+/* Debajo de la franja también se desliza: transporte y margen inferior del panel, pie del menú.
+   pan-y en .panel sólo alcanza a lo que no está dentro de .panel-body ni de .m-body, que hacen scroll. */
+.panel, .transport { touch-action: pan-y pinch-zoom; }
 .swipe-strip::after {
   content: "";
   position: absolute;

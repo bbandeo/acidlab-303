@@ -161,6 +161,8 @@ export function App() {
   const screen = route?.screen ?? null;
   const editors = useValueEditorHost(sessionId, route);
   const patternSwipe = useRef<HTMLDivElement>(null);
+  const panelRoot = useRef<HTMLElement>(null);
+  const transport = useRef<HTMLElement>(null);
   const menuBody = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const leaveFocus = useRef<HTMLElement | null>(null);
@@ -596,8 +598,15 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    if (!patternSwipe.current || screen || editors.active) return;
-    return bindSwipeSurface(patternSwipe.current, pagePattern);
+    if (!patternSwipe.current || !panelRoot.current || screen || editors.active) return;
+    const unbindLcd = bindSwipeSurface(patternSwipe.current, pagePattern);
+    // También la barra de transporte y lo que queda debajo, fuera de sus botones.
+    const unbindBottom = bindSwipeSurface(panelRoot.current, pagePattern,
+      (event) => !!transport.current && event.clientY >= transport.current.getBoundingClientRect().top);
+    return () => {
+      unbindLcd();
+      unbindBottom();
+    };
   }, [key, screen, editors.active]);
 
   function editSel(change: (s: Step) => Step) {
@@ -1350,7 +1359,7 @@ export function App() {
   }
 
   return (
-    <main class="panel" data-theme={theme} data-model={themeId} data-layout={model.unified ? "unified" : "classic"} aria-label="AcidLab 303">
+    <main class="panel" ref={panelRoot} data-theme={theme} data-model={themeId} data-layout={model.unified ? "unified" : "classic"} aria-label="AcidLab 303">
       <div class="panel-body" inert={screen !== null || editors.active !== null}>
       <header class="p-head">
         <div class="brand">
@@ -1561,7 +1570,7 @@ export function App() {
         </div>
       </section>}
 
-      <section class="transport" aria-label="Transporte">
+      <section class="transport" ref={transport} aria-label="Transporte">
         <button class={playing ? "btn run playing" : "btn run"} aria-pressed={playing} onClick={() => void togglePlay()}>
           <span class="run-fill" aria-hidden="true" />
           <span class="led" aria-hidden="true" />

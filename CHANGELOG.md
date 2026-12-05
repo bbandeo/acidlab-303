@@ -11,6 +11,7 @@ Material simplificado.
 - Los enlaces `?theme=` y las preferencias con ids numerados siguen funcionando; los modelos retirados abren el que comparte acabado.
 - La app abre siempre en el panel principal. Los borradores que todavía no se vieron se marcan con un badge rojo en MENU y en BORRADORES; abrir BORRADORES los da por vistos.
 - Se conservan como máximo cinco borradores recuperables, los más nuevos; los demás se borran.
+- También se desliza debajo de la franja: la barra RUN/STOP · UNDO · REDO · WRITE y lo que queda debajo cambian de patrón; el pie del menú cambia de sección. Los botones siguen respondiendo al toque.
 
 ### Quitado
 - Los modelos Plástico mate clásico, Grafito clásico y Mate · Archivo, junto con el arranque directo en Archivo.
