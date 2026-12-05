@@ -203,6 +203,9 @@ export function App() {
    * con `clearAudition` o cuando, sin nada pedido, vuelve a sonar (o se detiene) el patrón normal.
    */
   const auditionActive = useRef(false);
+  /** Ejemplo en escucha y si su escucha arrancó el transporte (entonces, al cortarla, se detiene). */
+  const [samplePreview, setSamplePreview] = useState<string | null>(null);
+  const previewStarted = useRef(false);
   const soundingIdRef = useRef<string | null>(null);
   const mutationValid = !!mutation && mutation.project === sessionId && isCurrentSource(mutation.session, current, mutation.session.sessionId);
 
@@ -262,6 +265,7 @@ export function App() {
   // Cualquier salida de la pantalla MUTATE (volver, cerrar, abrir otra pantalla) cancela la exploración.
   useEffect(() => {
     if (screen !== "mutate" && mutationRef.current) cancelMutation();
+    if (screen !== "samples" && samplePreview) stopSamplePreview();
   }, [screen]);
 
   // Respaldo: si cambió la sesión del proyecto por cualquier camino, la exploración abierta se descarta.
@@ -384,6 +388,33 @@ export function App() {
   /** Cancelar, Escape, ← / ✕ del menú y cualquier navegación fuera de MUTATE pasan por acá. */
   function cancelMutation() {
     discardMutation(key);
+  }
+
+  /** Escucha un ejemplo por la misma ruta de audición que MUTATE; si arrancó el transporte, lo detiene al salir. */
+  async function toggleSamplePreview(file: string, pattern: Pattern) {
+    if (samplePreview === file && playing) return stopSamplePreview();
+    const id = `sample:${file}`;
+    synth.setAudition({ id, pattern }, PATTERN_KEYS.indexOf(key));
+    requestedId.current = id;
+    auditionActive.current = true;
+    setSamplePreview(file);
+    if (!synth.playing) {
+      previewStarted.current = true;
+      await togglePlay();
+    } else setPendingAudition(id !== soundingIdRef.current);
+  }
+
+  function stopSamplePreview() {
+    setSamplePreview(null);
+    requestedId.current = null;
+    setPendingAudition(false);
+    if (previewStarted.current || !synth.playing) {
+      synth.stop();
+      synth.clearAudition();
+      auditionActive.current = false;
+      setPlaying(false);
+    } else synth.setAudition(null, PATTERN_KEYS.indexOf(key));
+    previewStarted.current = false;
   }
 
   function mutationSourceChange(sourceKey: PatternKey) {
@@ -1072,7 +1103,14 @@ export function App() {
         {screen === "samples" && <div class="m-list">
           {SAMPLES.map((s, index) => "error" in s
             ? <ActionRow key={s.file} label={s.title} sub={`${s.detail} · ${s.error}`} disabled onClick={() => {}} />
-            : <ActionRow key={s.file} id={`sample-${index}`} label={s.title} sub={s.detail} onClick={(e) => offerImport(s.imported, captureOrigin(e.currentTarget))} />)}
+            : <div key={s.file} class="m-sample">
+              <ActionRow id={`sample-${index}`} label={s.title} sub={s.detail} onClick={(e) => offerImport(s.imported, captureOrigin(e.currentTarget))} />
+              <button type="button" class="m-preview" aria-pressed={playing && samplePreview === s.file}
+                aria-label={`${playing && samplePreview === s.file ? "Detener" : "Escuchar"} ${s.title}`}
+                onClick={() => void toggleSamplePreview(s.file, s.imported.pattern)}>
+                {playing && samplePreview === s.file ? "■" : "▶"}
+              </button>
+            </div>)}
         </div>}
 
         {screen === "guides" && <div class="m-sections">
