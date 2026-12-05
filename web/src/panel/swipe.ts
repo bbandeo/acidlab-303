@@ -2,7 +2,7 @@ export type SwipeDirection = "left" | "right";
 
 const EDGE_INSET = 24;
 const HORIZONTAL_THRESHOLD = 48;
-const VERTICAL_THRESHOLD = 12;
+const MOVEMENT_THRESHOLD = 12;
 const INTERACTIVE = [
   "button", "a[href]", "input", "select", "textarea", "label", "summary",
   "[contenteditable]:not([contenteditable='false'])", "[draggable='true']",
@@ -46,11 +46,12 @@ function suppressSwipeClick(view: Window, pointerUp: PointerEvent): void {
 interface SwipeOptions {
   accept?: (event: PointerEvent) => boolean;
   allowButton?: (button: Element) => boolean;
+  hold?: { ms: number; onSwipe: (direction: SwipeDirection) => void };
 }
 
 /** Bind a touch surface styled with touch-action: pan-y pinch-zoom. */
 export function bindSwipeSurface(
-  el: HTMLElement, onSwipe: (direction: SwipeDirection) => void, { accept, allowButton }: SwipeOptions = {},
+  el: HTMLElement, onSwipe: (direction: SwipeDirection) => void, { accept, allowButton, hold }: SwipeOptions = {},
 ): () => void {
   const view = el.ownerDocument.defaultView;
   if (!view) return () => {};
@@ -72,6 +73,7 @@ export function bindSwipeSurface(
     const tracking = new AbortController();
     const options = { capture: true, signal: tracking.signal };
     let blocked = false;
+    let dragStartedAt: number | undefined;
     const stop = () => {
       tracking.abort();
       stopTracking = null;
@@ -83,8 +85,12 @@ export function bindSwipeSurface(
     }, options);
     view.addEventListener("pointermove", (move) => {
       if (move.pointerId !== pointerId) return;
+      const horizontal = Math.abs(move.clientX - clientX);
       const vertical = Math.abs(move.clientY - clientY);
-      if (vertical > VERTICAL_THRESHOLD && vertical > Math.abs(move.clientX - clientX)) blocked = true;
+      if (vertical > MOVEMENT_THRESHOLD && vertical > horizontal) blocked = true;
+      if (horizontal >= MOVEMENT_THRESHOLD && horizontal >= 1.5 * vertical) {
+        dragStartedAt ??= move.timeStamp;
+      }
     }, options);
     view.addEventListener("pointerup", (up) => {
       if (up.pointerId !== pointerId) return;
@@ -92,7 +98,9 @@ export function bindSwipeSurface(
       stop();
       if (!direction) return;
       suppressSwipeClick(view, up);
-      onSwipe(direction);
+      const heldFor = (dragStartedAt ?? up.timeStamp) - event.timeStamp;
+      const action = hold && heldFor >= hold.ms ? hold.onSwipe : onSwipe;
+      action(direction);
     }, options);
     const cancel = (interrupted: PointerEvent) => {
       if (interrupted.pointerId === pointerId) stop();

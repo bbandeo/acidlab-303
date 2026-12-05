@@ -600,15 +600,25 @@ export function App() {
   useLayoutEffect(() => {
     if (!patternSwipe.current || !panelRoot.current || screen || editors.active) return;
     const unbindLcd = bindSwipeSurface(patternSwipe.current, pagePattern);
-    const unbindBottom = bindSwipeSurface(panelRoot.current, pagePattern, {
+    let frame = 0;
+    const unbindBottom = bindSwipeSurface(panelRoot.current, (direction) => {
+      const next = direction === "left" ? SECTIONS[0] : SECTIONS.at(-1);
+      // Dejá que llegue touchend antes de volver inerte el transporte.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (next && menuButton.current) openSection(next.screen, menuButton.current);
+      });
+    }, {
       accept: (event) => !!transport.current && event.clientY >= transport.current.getBoundingClientRect().top,
       allowButton: (button) => !!transport.current?.contains(button),
+      hold: { ms: 500, onSwipe: pagePattern },
     });
     return () => {
+      cancelAnimationFrame(frame);
       unbindLcd();
       unbindBottom();
     };
-  }, [key, screen, editors.active]);
+  }, [key, screen, editors.active, busy]);
 
   function editSel(change: (s: Step) => Step) {
     if (sel !== null && step) setStep(sel, change(step));

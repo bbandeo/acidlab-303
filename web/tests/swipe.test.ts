@@ -48,8 +48,8 @@ function fixture(visualViewport?: { offsetLeft: number; width: number }, options
   return {
     surface, onSwipe, unbind,
     start: (fields?: Partial<TestPointer>) => surface.dispatchEvent(event("pointerdown", fields)),
-    move: (x: number, y: number) => view.dispatchEvent(event("pointermove", { clientX: x, clientY: y })),
-    end: (x: number, y: number) => view.dispatchEvent(event("pointerup", { clientX: x, clientY: y })),
+    move: (x: number, y: number, timeStamp?: number) => view.dispatchEvent(timedEvent("pointermove", x, y, timeStamp)),
+    end: (x: number, y: number, timeStamp?: number) => view.dispatchEvent(timedEvent("pointerup", x, y, timeStamp)),
     cancel: () => view.dispatchEvent(event("pointercancel")),
     lose: () => surface.dispatchEvent(event("lostpointercapture")),
     outsideStart: (fields?: Partial<TestPointer>) => view.dispatchEvent(event("pointerdown", fields)),
@@ -58,7 +58,28 @@ function fixture(visualViewport?: { offsetLeft: number; width: number }, options
   };
 }
 
+function timedEvent(type: string, clientX: number, clientY: number, timeStamp?: number) {
+  const e = event(type, { clientX, clientY });
+  return timeStamp === undefined ? e : Object.defineProperty(e, "timeStamp", { value: timeStamp });
+}
+
 describe("bindSwipeSurface", () => {
+  it.each([
+    [499, "short"],
+    [500, "long"],
+  ])("routes a swipe after holding for %s ms as %s", (delay, expected) => {
+    const onLongSwipe = vi.fn();
+    const f = fixture(undefined, { hold: { ms: 500, onSwipe: onLongSwipe } });
+    const down = timedEvent("pointerdown", 140, 110, 100);
+    f.surface.dispatchEvent(down);
+    f.move(144, 110, 150); // Small movement during the hold.
+    f.move(160, 111, 100 + delay);
+    f.end(220, 110, 900); // A slow drag still uses the hold before movement.
+    expect(f.onSwipe.mock.calls).toEqual(expected === "short" ? [["right"]] : []);
+    expect(onLongSwipe.mock.calls).toEqual(expected === "long" ? [["right"]] : []);
+    f.unbind();
+  });
+
   it("follows the pointer outside the surface and recognizes successive gestures on release", () => {
     const f = fixture();
     f.start();
