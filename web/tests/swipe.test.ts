@@ -28,7 +28,7 @@ function event(type: string, fields: Partial<TestPointer> & { detail?: number } 
   });
 }
 
-function fixture(visualViewport?: { offsetLeft: number; width: number }, accept?: (event: PointerEvent) => boolean) {
+function fixture(visualViewport?: { offsetLeft: number; width: number }, options?: Parameters<typeof bindSwipeSurface>[2]) {
   const view = Object.assign(new EventTarget(), {
     innerWidth: 320,
     visualViewport,
@@ -44,7 +44,7 @@ function fixture(visualViewport?: { offsetLeft: number; width: number }, accept?
     releasePointerCapture: vi.fn(),
   });
   const onSwipe = vi.fn();
-  const unbind = bindSwipeSurface(surface as unknown as HTMLElement, onSwipe, accept);
+  const unbind = bindSwipeSurface(surface as unknown as HTMLElement, onSwipe, options);
   return {
     surface, onSwipe, unbind,
     start: (fields?: Partial<TestPointer>) => surface.dispatchEvent(event("pointerdown", fields)),
@@ -105,8 +105,25 @@ describe("bindSwipeSurface", () => {
     f.unbind();
   });
 
+  it("keeps taps on an opted-in command button and consumes horizontal drags", () => {
+    const button = { tagName: "BUTTON" };
+    const f = fixture(undefined, { allowButton: (el) => Object.is(el, button) });
+    f.surface.closest.mockReturnValue(button);
+    f.surface.hasPointerCapture.mockReturnValue(false);
+    f.start();
+    f.end(141, 110);
+    expect(f.click({ clientX: 141 })).toBe(true);
+    f.start();
+    f.move(220, 110);
+    f.end(220, 110);
+    expect(f.surface.setPointerCapture).not.toHaveBeenCalled();
+    expect(f.onSwipe).toHaveBeenCalledExactlyOnceWith("right");
+    expect(f.click()).toBe(false);
+    f.unbind();
+  });
+
   it("starts only where the optional filter accepts, such as below the transport bar", () => {
-    const f = fixture(undefined, (e) => e.clientY >= 100);
+    const f = fixture(undefined, { accept: (e) => e.clientY >= 100 });
     f.start({ clientY: 99 });
     f.end(220, 99);
     expect(f.surface.setPointerCapture).not.toHaveBeenCalled();

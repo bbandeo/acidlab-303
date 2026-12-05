@@ -43,10 +43,14 @@ function suppressSwipeClick(view: Window, pointerUp: PointerEvent): void {
   }, options);
 }
 
-/** Bind to the free part of a touch surface styled with touch-action: pan-y pinch-zoom.
- *  `accept` narrows where a gesture may start inside `el`. */
+interface SwipeOptions {
+  accept?: (event: PointerEvent) => boolean;
+  allowButton?: (button: Element) => boolean;
+}
+
+/** Bind a touch surface styled with touch-action: pan-y pinch-zoom. */
 export function bindSwipeSurface(
-  el: HTMLElement, onSwipe: (direction: SwipeDirection) => void, accept?: (event: PointerEvent) => boolean,
+  el: HTMLElement, onSwipe: (direction: SwipeDirection) => void, { accept, allowButton }: SwipeOptions = {},
 ): () => void {
   const view = el.ownerDocument.defaultView;
   if (!view) return () => {};
@@ -61,7 +65,8 @@ export function bindSwipeSurface(
     if (clientX - leftEdge < EDGE_INSET || rightEdge - clientX < EDGE_INSET) return;
     const target = event.target;
     const interactive = target && "closest" in target ? (target as Element).closest(INTERACTIVE) : null;
-    if (interactive && el.contains(interactive)) return;
+    const onButton = interactive?.tagName === "BUTTON" && allowButton?.(interactive);
+    if (interactive && el.contains(interactive) && !onButton) return;
     if (accept && !accept(event)) return;
 
     const tracking = new AbortController();
@@ -94,6 +99,8 @@ export function bindSwipeSurface(
     };
     view.addEventListener("pointercancel", cancel, options);
     el.addEventListener("lostpointercapture", cancel, options);
+    // Let the button keep implicit capture so a stationary touch still clicks it.
+    if (onButton) return;
     // Browsers can reject capture for synthetic events. Window listeners still follow the ID.
     try {
       el.setPointerCapture?.(pointerId);
@@ -105,9 +112,9 @@ export function bindSwipeSurface(
     }
   };
 
-  el.addEventListener("pointerdown", start);
+  el.addEventListener("pointerdown", start, true);
   return () => {
-    el.removeEventListener("pointerdown", start);
+    el.removeEventListener("pointerdown", start, true);
     stopTracking?.();
   };
 }

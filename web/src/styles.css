@@ -133,9 +133,9 @@ h1 { margin: 0; font: inherit; }
   user-select: none;
   -webkit-user-select: none;
 }
-/* Debajo de la franja también se desliza: transporte y margen inferior del panel, pie del menú.
-   pan-y en .panel sólo alcanza a lo que no está dentro de .panel-body ni de .m-body, que hacen scroll. */
+/* El transporte y el margen inferior del panel también aceptan deslizamientos. */
 .panel, .transport { touch-action: pan-y pinch-zoom; }
+.transport .btn { -webkit-touch-callout: none; }
 .swipe-strip::after {
   content: "";
   position: absolute;
@@ -655,7 +655,22 @@ h1 { margin: 0; font: inherit; }
 .m-choices button.on { border-color: #ff3b2a; color: #ff3b2a; }
 .m-hex { margin: 0; padding: 10px; max-height: 96px; overflow: auto; background: #0f0f0f; border: 1px solid #1c1c1c; border-radius: 6px; font-size: 10px; line-height: 1.5; color: #77726b; white-space: pre-wrap; word-break: break-all; }
 .m-foot { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; letter-spacing: .14em; color: #3e3a36; flex: none; }
+.m-page + .m-foot {
+  min-height: 44px;
+  align-items: center;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Extiende el pie sobre el margen inferior de la tarjeta en todos los tamaños. */
+.m-page + .m-foot::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(30px + env(safe-area-inset-bottom));
+}
 .m-foot-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-page + .m-foot .m-foot-name { touch-action: pan-y pinch-zoom; }
 
 @media (prefers-reduced-motion: reduce) {
   .step { transition: none; }

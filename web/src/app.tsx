@@ -600,9 +600,10 @@ export function App() {
   useLayoutEffect(() => {
     if (!patternSwipe.current || !panelRoot.current || screen || editors.active) return;
     const unbindLcd = bindSwipeSurface(patternSwipe.current, pagePattern);
-    // También la barra de transporte y lo que queda debajo, fuera de sus botones.
-    const unbindBottom = bindSwipeSurface(panelRoot.current, pagePattern,
-      (event) => !!transport.current && event.clientY >= transport.current.getBoundingClientRect().top);
+    const unbindBottom = bindSwipeSurface(panelRoot.current, pagePattern, {
+      accept: (event) => !!transport.current && event.clientY >= transport.current.getBoundingClientRect().top,
+      allowButton: (button) => !!transport.current?.contains(button),
+    });
     return () => {
       unbindLcd();
       unbindBottom();
